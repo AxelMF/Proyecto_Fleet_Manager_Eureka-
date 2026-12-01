@@ -637,6 +637,7 @@ tbody td{padding:10px 12px;color:var(--text)}
       <button class="snav-item" data-mod="combustible" onclick="nav('combustible')">⛽ Combustible</button>
       <button class="snav-item" data-mod="novedades"   onclick="nav('novedades')">🪟 Novedades</button>
       <button class="snav-item" data-mod="trabajos"    onclick="nav('trabajos')">📁 Trabajos</button>
+      <button class="snav-item" data-mod="es-gastos"   onclick="nav('es-gastos')">💰 Informe de Gastos</button>
     </div>
     <div class="snav-group" id="snav-mantenimiento">
       <button class="snav-item" data-mod="mantenimiento" onclick="nav('mantenimiento')">📅 Mantenimiento</button>
@@ -757,6 +758,7 @@ tbody td{padding:10px 12px;color:var(--text)}
     <div id="mod-polizas" class="module"><div class="empty-state">Cargando pólizas…</div></div>
     <div id="mod-novedades" class="module"><div class="empty-state">Cargando novedades…</div></div>
     <div id="mod-trabajos"  class="module"><div class="empty-state">Cargando trabajos…</div></div>
+    <div id="mod-es-gastos" class="module"><div class="empty-state">Cargando gastos…</div></div>
     <div id="mod-pinchazos" class="module"><div class="empty-state">Cargando pinchazos…</div></div>
     <div id="mod-reparaciones" class="module"><div class="empty-state">Cargando reparaciones…</div></div>
     <div id="mod-neumaticos" class="module"><div class="empty-state">Cargando neumáticos…</div></div>
@@ -894,7 +896,7 @@ function closeModalForce(){ document.getElementById('modal-overlay').classList.r
 // ─── NAV ──────────────────────────────────────────────────
 const SECTIONS = {
   general:       ['dashboard','exec-dash','mapa'],
-  flota:         ['vehiculos','conductores','campamentos','supervisores','polizas','combustible','novedades','trabajos'],
+  flota:         ['vehiculos','conductores','campamentos','supervisores','polizas','combustible','novedades','trabajos','es-gastos'],
   mantenimiento: ['mantenimiento','reparaciones','pinchazos','mecanica','mecanica-dash','historial'],
   inventario:    ['inventario','neumaticos','baterias'],
   'mini-trucks': ['mt-dashboard','mt-unidades','mt-conductores','mt-combustible','mt-kilometraje','mt-herramientas','mt-asignaciones','mt-reparaciones','mt-hidraulico','mt-proyecto','mt-polizas','mt-novedades'],
@@ -1731,6 +1733,232 @@ async function deleteCamp(id) {
     moduleLoaders.campamentos();
   } catch(e){ toast(e.message,'error'); }
 }
+
+// ─── INFORME DE GASTOS EDESUR ─────────────────────────────
+moduleLoaders['es-gastos'] = async function() {
+  const el = document.getElementById('mod-es-gastos');
+  if (!el) return;
+
+  const fLote  = window._gsFiltroLote  || '';
+  const fCamp  = window._gsFiltroCamp  || '';
+  const vista  = window._gsVista       || 'lote';
+
+  el.innerHTML = `<div class="empty-state" style="padding:48px 0"><div class="spinner"></div></div>`;
+
+  try {
+    const { data: rows, error } = await sb.from('v_gastos_edesur').select('*');
+    if (error) throw error;
+
+    let data = rows || [];
+    if (fLote) data = data.filter(r => r.lote === fLote);
+    if (fCamp) data = data.filter(r => r.campamento_id == fCamp);
+
+    const lotes = [...new Set((rows||[]).map(r=>r.lote).filter(Boolean))].sort();
+    const camps = [...new Set((rows||[]).filter(r=>!fLote||r.lote===fLote).map(r=>JSON.stringify({id:r.campamento_id,nombre:r.campamento})))].map(s=>JSON.parse(s)).sort((a,b)=>a.nombre.localeCompare(b.nombre));
+
+    const fmt = v => 'RD$ ' + (Number(v)||0).toLocaleString('es-DO', {minimumFractionDigits:0, maximumFractionDigits:0});
+    const pct = (p,t) => t>0 ? Math.round(p/t*100)+'%' : '0%';
+
+    // ── Totales globales ──
+    const gtTotal = data.reduce((s,r)=>s+Number(r.gasto_total||0),0);
+    const gtRep   = data.reduce((s,r)=>s+Number(r.gasto_reparaciones||0),0);
+    const gtNeu   = data.reduce((s,r)=>s+Number(r.gasto_neumaticos||0),0);
+    const gtUnits = data.length;
+    const gtRepN  = data.reduce((s,r)=>s+Number(r.num_reparaciones||0),0);
+
+    // ── Agrupar por lote ──
+    const byLote = {};
+    data.forEach(r => {
+      const k = r.lote || 'Sin Lote';
+      if (!byLote[k]) byLote[k] = { lote:k, sector:'', total:0, reparaciones:0, neumaticos:0, unidades:0, num_reps:0, camps:new Set() };
+      byLote[k].total        += Number(r.gasto_total||0);
+      byLote[k].reparaciones += Number(r.gasto_reparaciones||0);
+      byLote[k].neumaticos   += Number(r.gasto_neumaticos||0);
+      byLote[k].unidades++;
+      byLote[k].num_reps     += Number(r.num_reparaciones||0);
+      byLote[k].camps.add(r.campamento);
+      byLote[k].sector       = r.sector || '';
+      byLote[k].coordinador  = r.coordinador || '';
+    });
+    const loteList = Object.values(byLote).sort((a,b)=>b.total-a.total);
+
+    // ── Agrupar por campamento ──
+    const byCamp = {};
+    data.forEach(r => {
+      const k = r.campamento || 'Sin Campamento';
+      if (!byCamp[k]) byCamp[k] = { campamento:k, lote:r.lote||'', sector:r.sector||'', coordinador:r.coordinador||'', supervisor:r.supervisor||'', total:0, reparaciones:0, neumaticos:0, unidades:0, num_reps:0 };
+      byCamp[k].total        += Number(r.gasto_total||0);
+      byCamp[k].reparaciones += Number(r.gasto_reparaciones||0);
+      byCamp[k].neumaticos   += Number(r.gasto_neumaticos||0);
+      byCamp[k].unidades++;
+      byCamp[k].num_reps     += Number(r.num_reparaciones||0);
+    });
+    const campList = Object.values(byCamp).sort((a,b)=>b.total-a.total);
+
+    // ── Top unidades por gasto ──
+    const topUnidades = [...data].sort((a,b)=>Number(b.gasto_total||0)-Number(a.gasto_total||0)).slice(0,15);
+
+    // ── Barra de progreso ──
+    const bar = (val, total, color) => {
+      const w = total > 0 ? Math.max(2, Math.round(val/total*100)) : 0;
+      return `<div style="height:6px;background:var(--bg3);border-radius:3px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${w}%;background:${color};border-radius:3px;transition:width .4s"></div></div>`;
+    };
+    const loteColor = {'LOTE 1':'#0d9488','LOTE 6':'#3b82f6','LOTE 7':'#a855f7'};
+    const getLoteColor = l => loteColor[l] || '#64748b';
+
+    el.innerHTML = `
+<div style="padding:24px;max-width:1400px;margin:0 auto">
+
+  <!-- Header -->
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px">
+    <div>
+      <h2 style="font-family:'Syne',sans-serif;font-size:1.4rem;color:var(--text);margin-bottom:2px">💰 Informe de Gastos — Edesur</h2>
+      <div style="font-size:.8rem;color:var(--text2)">${gtUnits} unidades · ${data.reduce((s,r)=>s+(r.gasto_total>0?1:0),0)} con gastos registrados</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-sm ${vista==='lote'?'btn-gold':'btn-outline'}"      onclick="window._gsVista='lote';moduleLoaders['es-gastos']()">🏷 Por Lote</button>
+      <button class="btn btn-sm ${vista==='campamento'?'btn-gold':'btn-outline'}" onclick="window._gsVista='campamento';moduleLoaders['es-gastos']()">🏕 Por Campamento</button>
+      <button class="btn btn-sm ${vista==='unidad'?'btn-gold':'btn-outline'}"    onclick="window._gsVista='unidad';moduleLoaders['es-gastos']()">🚗 Por Unidad</button>
+    </div>
+  </div>
+
+  <!-- KPIs -->
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px">
+    ${[
+      ['Gasto Total',    gtTotal, '#0d9488'],
+      ['Reparaciones',   gtRep,   '#f59e0b'],
+      ['Neumáticos',     gtNeu,   '#3b82f6'],
+    ].map(([lbl,v,c])=>`
+      <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:14px 16px">
+        <div style="font-size:1.3rem;font-weight:700;color:${c}">${fmt(v)}</div>
+        <div style="font-size:.73rem;color:var(--text2);margin-top:3px">${lbl}</div>
+        ${gtTotal>0&&lbl!=='Gasto Total'?`<div style="font-size:.68rem;color:var(--text2);margin-top:2px">${pct(v,gtTotal)} del total</div>`:''}
+      </div>`).join('')}
+    <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid #ef4444;border-radius:12px;padding:14px 16px">
+      <div style="font-size:1.3rem;font-weight:700;color:#ef4444">${gtRepN}</div>
+      <div style="font-size:.73rem;color:var(--text2);margin-top:3px">Órdenes de Reparación</div>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+    <select class="filter-select" onchange="window._gsFiltroLote=this.value;window._gsFiltroCamp='';moduleLoaders['es-gastos']()">
+      <option value="">Todos los lotes</option>
+      ${lotes.map(l=>`<option value="${escHtml(l)}"${fLote===l?' selected':''}>${escHtml(l)}</option>`).join('')}
+    </select>
+    <select class="filter-select" onchange="window._gsFiltroCamp=this.value;moduleLoaders['es-gastos']()">
+      <option value="">Todos los campamentos</option>
+      ${camps.map(c=>`<option value="${c.id}"${fCamp==c.id?' selected':''}>${escHtml(c.nombre)}</option>`).join('')}
+    </select>
+    ${fLote||fCamp?`<button class="btn btn-sm btn-outline" onclick="window._gsFiltroLote='';window._gsFiltroCamp='';moduleLoaders['es-gastos']()">✕ Limpiar</button>`:''}
+  </div>
+
+  <!-- Contenido por vista -->
+  ${vista === 'lote' ? `
+    <div style="display:flex;flex-direction:column;gap:10px">
+      ${loteList.map(l=>{
+        const c = getLoteColor(l.lote);
+        return `
+        <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--border)">
+            <div style="width:4px;height:40px;border-radius:2px;background:${c};flex-shrink:0"></div>
+            <div style="flex:1">
+              <div style="font-size:.95rem;font-weight:700;color:${c}">${escHtml(l.lote)}</div>
+              <div style="font-size:.75rem;color:var(--text2);margin-top:1px">${escHtml(l.sector)} · ${escHtml(l.coordinador)} · ${l.unidades} unidades · ${[...l.camps].length} campamentos</div>
+            </div>
+            <div style="text-align:right">
+              <div style="font-size:1.1rem;font-weight:700;color:var(--text)">${fmt(l.total)}</div>
+              <div style="font-size:.7rem;color:var(--text2)">${pct(l.total,gtTotal)} del total</div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:0">
+            ${[
+              ['Reparaciones', l.reparaciones, '#f59e0b'],
+              ['Neumáticos',   l.neumaticos,   '#3b82f6'],
+              ['Órdenes',      l.num_reps,      '#ef4444', true],
+            ].map(([lbl,v,col,isCount],i)=>`
+              <div style="padding:12px 18px;${i<3?'border-right:1px solid var(--border)':''}">
+                <div style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">${lbl}</div>
+                <div style="font-size:.95rem;font-weight:600;color:${col};margin-top:2px">${isCount?v:fmt(v)}</div>
+                ${!isCount?bar(v,l.total,col):''}
+              </div>`).join('')}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+
+  ` : vista === 'campamento' ? `
+    <div style="display:flex;flex-direction:column;gap:6px">
+      ${campList.map(c=>{
+        const lc = getLoteColor(c.lote);
+        return `
+        <div style="display:flex;align-items:center;background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden">
+          <div style="width:4px;min-height:60px;background:${lc};flex-shrink:0"></div>
+          <div style="flex:1;display:flex;align-items:center;gap:14px;padding:10px 16px;min-width:0;flex-wrap:wrap">
+            <div style="min-width:140px">
+              <div style="font-size:.82rem;font-weight:600">${escHtml(c.campamento)}</div>
+              <div style="font-size:.7rem;color:var(--text2);margin-top:2px">${escHtml(c.lote)} · ${escHtml(c.sector)}</div>
+              ${c.supervisor?`<div style="font-size:.68rem;color:var(--gold);margin-top:1px">👷 ${escHtml(c.supervisor)}</div>`:''}
+            </div>
+            <div style="flex:1;min-width:200px">
+              <div style="display:flex;justify-content:space-between;font-size:.68rem;color:var(--text2);margin-bottom:3px">
+                <span>Reparaciones ${fmt(c.reparaciones)}</span>
+                <span>Neumáticos ${fmt(c.neumaticos)}</span>
+              </div>
+              <div style="height:6px;background:var(--bg3);border-radius:3px;overflow:hidden;display:flex">
+                <div style="height:100%;width:${c.total>0?Math.round(c.reparaciones/c.total*100):0}%;background:#f59e0b;transition:width .4s"></div>
+                <div style="height:100%;width:${c.total>0?Math.round(c.neumaticos/c.total*100):0}%;background:#3b82f6;transition:width .4s"></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:20px;flex-shrink:0">
+              <div style="text-align:center"><div style="font-size:.7rem;color:var(--text2)">Unidades</div><div style="font-size:.88rem;font-weight:600">${c.unidades}</div></div>
+              <div style="text-align:center"><div style="font-size:.7rem;color:var(--text2)">Órdenes</div><div style="font-size:.88rem;font-weight:600;color:#ef4444">${c.num_reps}</div></div>
+              <div style="text-align:right"><div style="font-size:.7rem;color:var(--text2)">Total</div><div style="font-size:.95rem;font-weight:700;color:var(--gold)">${fmt(c.total)}</div></div>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+
+  ` : `
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;overflow:hidden">
+      <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;min-width:780px">
+          <thead>
+            <tr style="background:var(--bg3);border-bottom:1px solid var(--border)">
+              ${['Unidad','Campamento','Lote','Reparaciones','Neumáticos','Total','Órdenes'].map(h=>
+                `<th style="padding:9px 14px;text-align:left;font-size:.7rem;color:var(--text2);font-weight:600;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap">${h}</th>`
+              ).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${topUnidades.map((r,i)=>{
+              const lc = getLoteColor(r.lote);
+              return `<tr style="border-bottom:1px solid var(--border)">
+                <td style="padding:9px 14px">
+                  <div style="font-size:.82rem;font-weight:600">${escHtml(r.ficha||'')}</div>
+                  <div style="font-size:.7rem;color:var(--text2)">${escHtml(r.placa||'')} · ${escHtml(r.marca||'')} ${escHtml(r.modelo||'')}</div>
+                </td>
+                <td style="padding:9px 14px;font-size:.8rem">${escHtml(r.campamento||'—')}</td>
+                <td style="padding:9px 14px"><span style="font-size:.7rem;font-weight:700;color:${lc};background:${lc}22;padding:2px 8px;border-radius:4px;white-space:nowrap">${escHtml(r.lote||'—')}</span></td>
+                <td style="padding:9px 14px;font-size:.8rem;color:#f59e0b;font-weight:600">${Number(r.gasto_reparaciones)>0?fmt(r.gasto_reparaciones):'—'}</td>
+                <td style="padding:9px 14px;font-size:.8rem;color:#3b82f6;font-weight:600">${Number(r.gasto_neumaticos)>0?fmt(r.gasto_neumaticos):'—'}</td>
+                <td style="padding:9px 14px;font-size:.88rem;font-weight:700;color:var(--gold)">${Number(r.gasto_total)>0?fmt(r.gasto_total):'—'}</td>
+                <td style="padding:9px 14px;font-size:.82rem;text-align:center;color:#ef4444;font-weight:600">${r.num_reparaciones||0}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+      ${data.length>15?`<div style="padding:10px 16px;font-size:.75rem;color:var(--text2);border-top:1px solid var(--border)">Mostrando top 15 de ${data.length} unidades. Usa los filtros para acotar.</div>`:''}
+    </div>
+  `}
+</div>`;
+
+  } catch(e) {
+    el.innerHTML = `<div class="empty-state" style="padding:48px 0;color:var(--danger)">Error: ${escHtml(e.message)}</div>`;
+  }
+};
 
 // ─── TRABAJOS ─────────────────────────────────────────────
 moduleLoaders.trabajos = async function() {
