@@ -111,6 +111,9 @@ code,pre{font-family:'DM Mono',monospace}
 .btn-sm{padding:5px 12px;font-size:.78rem}
 .btn-outline{background:transparent;border:1px solid var(--border);color:var(--text2)}
 .btn-outline:hover{border-color:var(--gold);color:var(--gold);background:rgba(13,148,136,.06)}
+.filter-select{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px 12px;color:var(--text);font-size:.82rem;outline:none;transition:border-color .15s}
+.filter-select:focus{border-color:var(--gold)}
+.filter-select option{background:var(--bg2)}
 .btn-danger{background:var(--danger);color:#fff;box-shadow:0 1px 3px rgba(239,68,68,.25)}
 #login-error{color:var(--danger);font-size:.82rem;margin-top:12px;min-height:18px}
 
@@ -633,6 +636,7 @@ tbody td{padding:10px 12px;color:var(--text)}
       <button class="snav-item" data-mod="polizas"     onclick="nav('polizas')">📋 Pólizas</button>
       <button class="snav-item" data-mod="combustible" onclick="nav('combustible')">⛽ Combustible</button>
       <button class="snav-item" data-mod="novedades"   onclick="nav('novedades')">🪟 Novedades</button>
+      <button class="snav-item" data-mod="trabajos"    onclick="nav('trabajos')">📁 Trabajos</button>
     </div>
     <div class="snav-group" id="snav-mantenimiento">
       <button class="snav-item" data-mod="mantenimiento" onclick="nav('mantenimiento')">📅 Mantenimiento</button>
@@ -752,6 +756,7 @@ tbody td{padding:10px 12px;color:var(--text)}
     <div id="mod-conductores" class="module"><div class="empty-state">Cargando conductores…</div></div>
     <div id="mod-polizas" class="module"><div class="empty-state">Cargando pólizas…</div></div>
     <div id="mod-novedades" class="module"><div class="empty-state">Cargando novedades…</div></div>
+    <div id="mod-trabajos"  class="module"><div class="empty-state">Cargando trabajos…</div></div>
     <div id="mod-pinchazos" class="module"><div class="empty-state">Cargando pinchazos…</div></div>
     <div id="mod-reparaciones" class="module"><div class="empty-state">Cargando reparaciones…</div></div>
     <div id="mod-neumaticos" class="module"><div class="empty-state">Cargando neumáticos…</div></div>
@@ -889,7 +894,7 @@ function closeModalForce(){ document.getElementById('modal-overlay').classList.r
 // ─── NAV ──────────────────────────────────────────────────
 const SECTIONS = {
   general:       ['dashboard','exec-dash','mapa'],
-  flota:         ['vehiculos','conductores','campamentos','supervisores','polizas','combustible','novedades'],
+  flota:         ['vehiculos','conductores','campamentos','supervisores','polizas','combustible','novedades','trabajos'],
   mantenimiento: ['mantenimiento','reparaciones','pinchazos','mecanica','mecanica-dash','historial'],
   inventario:    ['inventario','neumaticos','baterias'],
   'mini-trucks': ['mt-dashboard','mt-unidades','mt-conductores','mt-combustible','mt-kilometraje','mt-herramientas','mt-asignaciones','mt-reparaciones','mt-hidraulico','mt-proyecto','mt-polizas','mt-novedades'],
@@ -1726,6 +1731,402 @@ async function deleteCamp(id) {
     moduleLoaders.campamentos();
   } catch(e){ toast(e.message,'error'); }
 }
+
+// ─── TRABAJOS ─────────────────────────────────────────────
+moduleLoaders.trabajos = async function() {
+  const el = document.getElementById('mod-trabajos');
+  if (!el) return;
+
+  // Estado global de filtros y vista
+  const fLote  = window._tjFiltroLote  || '';
+  const fSec   = window._tjFiltroSec   || '';
+  const fCamp  = window._tjFiltroCamp  || '';
+  const fCoord = window._tjFiltroCoord || '';
+  const fSup   = window._tjFiltroSup   || '';
+  const fBus   = window._tjBus         || '';
+  const vista  = window._tjVista       || 'lista';
+
+  el.innerHTML = `<div class="empty-state" style="padding:48px 0"><div class="spinner"></div></div>`;
+
+  try {
+    // Cargar catálogo y trabajos en paralelo
+    const [rCat, rTrab] = await Promise.all([
+      sb.from('catalogo_operativo').select('*').order('lote').order('sector').order('campamento'),
+      sb.from('trabajos').select('*').order('fecha', {ascending: false})
+    ]);
+    if (rCat.error) throw rCat.error;
+    if (rTrab.error) throw rTrab.error;
+
+    const catalogo = rCat.data || [];
+    let trabajos   = rTrab.data || [];
+
+    // Derivar listas únicas del catálogo (para filtros en cascada)
+    const lotes = [...new Set(catalogo.map(c => c.lote))].sort();
+    const sectoresFilt = [...new Set(
+      catalogo.filter(c => !fLote || c.lote === fLote).map(c => c.sector)
+    )].sort();
+    const campsFilt = [...new Set(
+      catalogo.filter(c => (!fLote || c.lote === fLote) && (!fSec || c.sector === fSec)).map(c => c.campamento)
+    )].sort();
+    const coordsFilt = [...new Set(
+      catalogo.filter(c =>
+        (!fLote || c.lote === fLote) && (!fSec || c.sector === fSec) && (!fCamp || c.campamento === fCamp)
+      ).map(c => c.coordinador).filter(Boolean)
+    )].sort();
+    const supsFilt = [...new Set(
+      catalogo.filter(c =>
+        (!fLote || c.lote === fLote) && (!fSec || c.sector === fSec) && (!fCamp || c.campamento === fCamp)
+      ).map(c => c.supervisor || '__VACIO__')
+    )].sort();
+
+    // Aplicar filtros a trabajos
+    if (fLote)  trabajos = trabajos.filter(t => t.lote  === fLote);
+    if (fSec)   trabajos = trabajos.filter(t => t.sector === fSec);
+    if (fCamp)  trabajos = trabajos.filter(t => t.campamento === fCamp);
+    if (fCoord) trabajos = trabajos.filter(t => t.coordinador === fCoord);
+    if (fSup === '__VACIO__') trabajos = trabajos.filter(t => !t.supervisor);
+    else if (fSup) trabajos = trabajos.filter(t => t.supervisor === fSup);
+    if (fBus) {
+      const q = fBus.toLowerCase();
+      trabajos = trabajos.filter(t =>
+        (t.descripcion||'').toLowerCase().includes(q) ||
+        (t.tipo_trabajo||'').toLowerCase().includes(q) ||
+        (t.numero_orden||'').toLowerCase().includes(q) ||
+        (t.tecnico||'').toLowerCase().includes(q) ||
+        (t.observaciones||'').toLowerCase().includes(q)
+      );
+    }
+
+    const hayFiltros = fLote || fSec || fCamp || fCoord || fSup || fBus;
+    const estadoColor = { Pendiente:'#f59e0b', 'En Proceso':'#3b82f6', Completado:'#22c55e', Cancelado:'#ef4444' };
+
+    // ── KPIs ──
+    const total      = trabajos.length;
+    const pendientes = trabajos.filter(t => t.estado === 'Pendiente').length;
+    const enProceso  = trabajos.filter(t => t.estado === 'En Proceso').length;
+    const completados= trabajos.filter(t => t.estado === 'Completado').length;
+
+    el.innerHTML = `
+<div style="padding:24px;max-width:1400px;margin:0 auto">
+
+  <!-- Header -->
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px">
+    <div>
+      <h2 style="font-family:'Syne',sans-serif;font-size:1.4rem;color:var(--text);margin-bottom:2px">📁 Trabajos de Campo</h2>
+      <div style="font-size:.8rem;color:var(--text2)">${total} registro${total!==1?'s':''} ${hayFiltros?'(filtrados)':''}</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-sm ${vista==='lista'?'btn-gold':'btn-outline'}" onclick="window._tjVista='lista';moduleLoaders.trabajos()">≡ Lista</button>
+      <button class="btn btn-sm ${vista==='kanban'?'btn-gold':'btn-outline'}" onclick="window._tjVista='kanban';moduleLoaders.trabajos()">📌 Kanban</button>
+      <button class="btn btn-gold btn-sm" onclick="window._tjOpenForm(null)">+ Nuevo Trabajo</button>
+      <button class="btn btn-sm btn-outline" onclick="window._tjExportCSV()" title="Exportar CSV">⬇ CSV</button>
+    </div>
+  </div>
+
+  <!-- KPIs -->
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px">
+    ${[['Total','#0d9488',total],['Pendientes','#f59e0b',pendientes],['En Proceso','#3b82f6',enProceso],['Completados','#22c55e',completados]]
+      .map(([lbl,c,v])=>`
+      <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:14px 16px">
+        <div style="font-size:1.6rem;font-weight:700;color:${c}">${v}</div>
+        <div style="font-size:.75rem;color:var(--text2);margin-top:2px">${lbl}</div>
+      </div>`).join('')}
+  </div>
+
+  <!-- Filtros -->
+  <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:130px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Lote</label>
+        <select class="filter-select" onchange="window._tjFiltroLote=this.value;window._tjFiltroSec='';window._tjFiltroCamp='';window._tjFiltroCoord='';window._tjFiltroSup='';moduleLoaders.trabajos()">
+          <option value="">Todos</option>
+          ${lotes.map(l=>`<option value="${escHtml(l)}"${fLote===l?' selected':''}>${escHtml(l)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:200px;flex:1">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Sector</label>
+        <select class="filter-select" onchange="window._tjFiltroSec=this.value;window._tjFiltroCamp='';window._tjFiltroCoord='';window._tjFiltroSup='';moduleLoaders.trabajos()">
+          <option value="">Todos</option>
+          ${sectoresFilt.map(s=>`<option value="${escHtml(s)}"${fSec===s?' selected':''}>${escHtml(s)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:160px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Campamento</label>
+        <select class="filter-select" onchange="window._tjFiltroCamp=this.value;window._tjFiltroCoord='';window._tjFiltroSup='';moduleLoaders.trabajos()">
+          <option value="">Todos</option>
+          ${campsFilt.map(c=>`<option value="${escHtml(c)}"${fCamp===c?' selected':''}>${escHtml(c)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:140px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Coordinador</label>
+        <select class="filter-select" onchange="window._tjFiltroCoord=this.value;moduleLoaders.trabajos()">
+          <option value="">Todos</option>
+          ${coordsFilt.map(c=>`<option value="${escHtml(c)}"${fCoord===c?' selected':''}>${escHtml(c)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:140px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Supervisor</label>
+        <select class="filter-select" onchange="window._tjFiltroSup=this.value;moduleLoaders.trabajos()">
+          <option value="">Todos</option>
+          <option value="__VACIO__"${fSup==='__VACIO__'?' selected':''}>— Sin asignar —</option>
+          ${supsFilt.filter(s=>s!=='__VACIO__').map(s=>`<option value="${escHtml(s)}"${fSup===s?' selected':''}>${escHtml(s)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:180px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Buscar</label>
+        <input type="text" class="filter-select" placeholder="Descripción, técnico, orden…" value="${escHtml(fBus)}"
+          oninput="window._tjBus=this.value;moduleLoaders.trabajos()">
+      </div>
+      ${hayFiltros?`<button class="btn btn-sm btn-outline" style="align-self:flex-end" onclick="window._tjFiltroLote='';window._tjFiltroSec='';window._tjFiltroCamp='';window._tjFiltroCoord='';window._tjFiltroSup='';window._tjBus='';moduleLoaders.trabajos()">✕ Limpiar</button>`:''}
+    </div>
+  </div>
+
+  <!-- Contenido -->
+  ${total === 0 ? `
+    <div class="empty-state" style="padding:60px 0">
+      <div style="font-size:2.5rem;margin-bottom:12px">📋</div>
+      <div style="font-size:1rem;color:var(--text2)">${hayFiltros?'Sin resultados para los filtros aplicados':'No hay trabajos registrados aún'}</div>
+      ${!hayFiltros?`<button class="btn btn-gold" style="margin-top:16px" onclick="window._tjOpenForm(null)">+ Registrar primer trabajo</button>`:''}
+    </div>
+  ` : vista === 'kanban' ? `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px">
+      ${['Pendiente','En Proceso','Completado','Cancelado'].map(est=>{
+        const col = trabajos.filter(t=>t.estado===est);
+        const c   = estadoColor[est]||'#64748b';
+        return `<div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:12px">
+          <div style="font-size:.8rem;font-weight:700;color:${c};margin-bottom:12px;display:flex;justify-content:space-between">
+            <span>${est}</span><span style="background:${c}22;padding:1px 8px;border-radius:99px">${col.length}</span>
+          </div>
+          ${col.length===0?`<div style="font-size:.78rem;color:var(--text2);text-align:center;padding:16px 0">Sin registros</div>`
+            :col.map(t=>`
+            <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;cursor:pointer" onclick="window._tjOpenForm(${t.id})">
+              <div style="font-size:.8rem;font-weight:600;color:var(--text);margin-bottom:4px">${escHtml(t.tipo_trabajo||'Sin tipo')}</div>
+              <div style="font-size:.72rem;color:var(--text2)">${escHtml(t.campamento||'')} · ${escHtml(t.fecha||'')}</div>
+              ${t.tecnico?`<div style="font-size:.7rem;color:var(--gold);margin-top:4px">👷 ${escHtml(t.tecnico)}</div>`:''}
+            </div>`).join('')}
+        </div>`;
+      }).join('')}
+    </div>
+  ` : `
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;overflow:hidden">
+      <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;min-width:900px">
+          <thead>
+            <tr style="background:var(--bg3);border-bottom:1px solid var(--border)">
+              ${['Fecha','Lote','Campamento','Tipo','Descripción','Técnico','Estado',''].map(h=>
+                `<th style="padding:10px 14px;text-align:left;font-size:.72rem;color:var(--text2);font-weight:600;white-space:nowrap;text-transform:uppercase;letter-spacing:.04em">${h}</th>`
+              ).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${trabajos.map((t,i)=>{
+              const c = estadoColor[t.estado]||'#64748b';
+              return `<tr style="border-bottom:1px solid var(--border);${i%2===0?'background:transparent':'background:rgba(255,255,255,.01)'}">
+                <td style="padding:10px 14px;font-size:.8rem;white-space:nowrap;color:var(--text2)">${escHtml(t.fecha||'')}</td>
+                <td style="padding:10px 14px;font-size:.78rem;color:var(--gold);font-weight:600;white-space:nowrap">${escHtml(t.lote||'')}</td>
+                <td style="padding:10px 14px;font-size:.8rem">${escHtml(t.campamento||'')}${t.supervisor?`<div style="font-size:.68rem;color:var(--text2)">${escHtml(t.supervisor)}</div>`:''}</td>
+                <td style="padding:10px 14px;font-size:.78rem;white-space:nowrap">${escHtml(t.tipo_trabajo||'—')}</td>
+                <td style="padding:10px 14px;font-size:.8rem;max-width:260px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(t.descripcion||'')}">${escHtml(t.descripcion||'—')}</div></td>
+                <td style="padding:10px 14px;font-size:.78rem;white-space:nowrap">${escHtml(t.tecnico||'—')}</td>
+                <td style="padding:10px 14px"><span style="background:${c}22;color:${c};border:1px solid ${c}44;padding:2px 10px;border-radius:99px;font-size:.72rem;font-weight:600;white-space:nowrap">${escHtml(t.estado||'')}</span></td>
+                <td style="padding:10px 14px;white-space:nowrap">
+                  <button class="btn btn-sm btn-outline" style="padding:4px 10px;font-size:.72rem" onclick="window._tjOpenForm(${t.id})">✏️</button>
+                  <button class="btn btn-sm" style="padding:4px 10px;font-size:.72rem;background:#ef444422;color:#ef4444;border:1px solid #ef444433;border-radius:6px;cursor:pointer;margin-left:4px" onclick="window._tjDelete(${t.id})">🗑</button>
+                </td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `}
+</div>`;
+
+    // ── Helpers globales ──────────────────────────────────────
+
+    // Export CSV
+    window._tjExportCSV = function() {
+      const cols = ['id','fecha','lote','sector','campamento','coordinador','supervisor','tipo_trabajo','descripcion','numero_orden','tecnico','estado','observaciones'];
+      const header = cols.join(',');
+      const rows = trabajos.map(t => cols.map(c => `"${(t[c]||'').toString().replace(/"/g,'""')}"`).join(','));
+      const csv = [header,...rows].join('\n');
+      const a = document.createElement('a');
+      a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent('﻿' + csv);
+      a.download = `trabajos_${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+    };
+
+    // Delete
+    window._tjDelete = async function(id) {
+      if (!confirm('¿Eliminar este trabajo?')) return;
+      const {error} = await sb.from('trabajos').delete().eq('id', id);
+      if (error) { toast(error.message, 'error'); return; }
+      toast('Trabajo eliminado', 'success');
+      moduleLoaders.trabajos();
+    };
+
+    // Formulario nuevo/editar
+    window._tjOpenForm = function(id) {
+      const t = id ? trabajos.find(x => x.id === id) : null;
+
+      // Construir selectores en cascada desde catálogo
+      const loteOpts = lotes.map(l =>
+        `<option value="${escHtml(l)}"${t?.lote===l?' selected':''}>${escHtml(l)}</option>`
+      ).join('');
+
+      const formHtml = `
+<div style="display:flex;flex-direction:column;gap:14px">
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Fecha *</label>
+      <input id="tj-fecha" type="date" class="filter-select" value="${t?.fecha||new Date().toISOString().slice(0,10)}" style="width:100%">
+    </div>
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">N° Orden</label>
+      <input id="tj-orden" type="text" class="filter-select" placeholder="OT-0001" value="${escHtml(t?.numero_orden||'')}" style="width:100%">
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Lote *</label>
+      <select id="tj-lote" class="filter-select" style="width:100%" onchange="window._tjFormCascade()">
+        <option value="">Seleccionar…</option>${loteOpts}
+      </select>
+    </div>
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Sector *</label>
+      <select id="tj-sector" class="filter-select" style="width:100%" onchange="window._tjFormCascade()">
+        <option value="">Seleccionar…</option>
+        ${[...new Set(catalogo.filter(c=>!t?.lote||c.lote===t?.lote).map(c=>c.sector))].map(s=>
+          `<option value="${escHtml(s)}"${t?.sector===s?' selected':''}>${escHtml(s)}</option>`).join('')}
+      </select>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Campamento *</label>
+      <select id="tj-campamento" class="filter-select" style="width:100%" onchange="window._tjFormCascade()">
+        <option value="">Seleccionar…</option>
+        ${[...new Set(catalogo.filter(c=>(!t?.lote||c.lote===t?.lote)&&(!t?.sector||c.sector===t?.sector)).map(c=>c.campamento))].map(c=>
+          `<option value="${escHtml(c)}"${t?.campamento===c?' selected':''}>${escHtml(c)}</option>`).join('')}
+      </select>
+    </div>
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Coordinador</label>
+      <input id="tj-coordinador" type="text" class="filter-select" value="${escHtml(t?.coordinador||'')}" style="width:100%" readonly>
+    </div>
+  </div>
+
+  <div>
+    <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Supervisor</label>
+    <input id="tj-supervisor" type="text" class="filter-select" value="${escHtml(t?.supervisor||'')}" style="width:100%">
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Tipo de Trabajo</label>
+      <select id="tj-tipo" class="filter-select" style="width:100%">
+        ${['Instalación','Mantenimiento','Reparación','Inspección','Revisión','Otro'].map(o=>
+          `<option${t?.tipo_trabajo===o?' selected':''}>${o}</option>`).join('')}
+      </select>
+    </div>
+    <div>
+      <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Estado</label>
+      <select id="tj-estado" class="filter-select" style="width:100%">
+        ${['Pendiente','En Proceso','Completado','Cancelado'].map(o=>
+          `<option${(t?.estado||'Pendiente')===o?' selected':''}>${o}</option>`).join('')}
+      </select>
+    </div>
+  </div>
+
+  <div>
+    <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Técnico Asignado</label>
+    <input id="tj-tecnico" type="text" class="filter-select" placeholder="Nombre del técnico" value="${escHtml(t?.tecnico||'')}" style="width:100%">
+  </div>
+
+  <div>
+    <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Descripción</label>
+    <textarea id="tj-descripcion" class="filter-select" rows="3" placeholder="Descripción del trabajo…" style="width:100%;resize:vertical">${escHtml(t?.descripcion||'')}</textarea>
+  </div>
+
+  <div>
+    <label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Observaciones</label>
+    <textarea id="tj-observaciones" class="filter-select" rows="2" placeholder="Notas adicionales…" style="width:100%;resize:vertical">${escHtml(t?.observaciones||'')}</textarea>
+  </div>
+</div>`;
+
+      openModal('modal-trabajos', t ? 'Editar Trabajo' : 'Nuevo Trabajo', formHtml, [
+        { label: 'Cancelar', cls: 'btn-outline', action: () => closeModal('modal-trabajos') },
+        { label: t ? 'Guardar Cambios' : 'Registrar Trabajo', cls: 'btn-gold', action: () => window._tjSave(id) }
+      ]);
+
+      // Cascada en el formulario
+      window._tjFormCascade = function() {
+        const loteV = document.getElementById('tj-lote')?.value || '';
+        const secV  = document.getElementById('tj-sector')?.value || '';
+        const campV = document.getElementById('tj-campamento')?.value || '';
+
+        // Actualizar sector
+        const secSel = document.getElementById('tj-sector');
+        if (secSel) {
+          const secs = [...new Set(catalogo.filter(c=>!loteV||c.lote===loteV).map(c=>c.sector))];
+          secSel.innerHTML = '<option value="">Seleccionar…</option>' + secs.map(s=>`<option${secV===s?' selected':''}>${escHtml(s)}</option>`).join('');
+        }
+        // Actualizar campamento
+        const campSel = document.getElementById('tj-campamento');
+        if (campSel) {
+          const camps = [...new Set(catalogo.filter(c=>(!loteV||c.lote===loteV)&&(!secV||c.sector===secV)).map(c=>c.campamento))];
+          campSel.innerHTML = '<option value="">Seleccionar…</option>' + camps.map(c=>`<option${campV===c?' selected':''}>${escHtml(c)}</option>`).join('');
+        }
+        // Autocompletar coordinador y supervisor desde catálogo
+        const match = catalogo.find(c=>(!loteV||c.lote===loteV)&&(!secV||c.sector===secV)&&(!campV||c.campamento===campV));
+        if (match) {
+          const coordEl = document.getElementById('tj-coordinador');
+          const supEl   = document.getElementById('tj-supervisor');
+          if (coordEl && match.coordinador) coordEl.value = match.coordinador;
+          if (supEl && match.supervisor)    supEl.value = match.supervisor;
+        }
+      };
+    };
+
+    // Guardar trabajo
+    window._tjSave = async function(id) {
+      const getV = i => document.getElementById(i)?.value?.trim() || '';
+      const payload = {
+        fecha:          getV('tj-fecha')       || new Date().toISOString().slice(0,10),
+        lote:           getV('tj-lote'),
+        sector:         getV('tj-sector'),
+        campamento:     getV('tj-campamento'),
+        coordinador:    getV('tj-coordinador') || null,
+        supervisor:     getV('tj-supervisor')  || null,
+        tipo_trabajo:   getV('tj-tipo')        || null,
+        descripcion:    getV('tj-descripcion') || null,
+        numero_orden:   getV('tj-orden')       || null,
+        tecnico:        getV('tj-tecnico')     || null,
+        estado:         getV('tj-estado')      || 'Pendiente',
+        observaciones:  getV('tj-observaciones')|| null,
+      };
+      if (!payload.lote || !payload.sector || !payload.campamento) {
+        toast('Lote, Sector y Campamento son obligatorios', 'error'); return;
+      }
+      let error;
+      if (id) {
+        ({ error } = await sb.from('trabajos').update(payload).eq('id', id));
+      } else {
+        ({ error } = await sb.from('trabajos').insert(payload));
+      }
+      if (error) { toast(error.message, 'error'); return; }
+      toast(id ? 'Trabajo actualizado' : 'Trabajo registrado', 'success');
+      closeModal('modal-trabajos');
+      moduleLoaders.trabajos();
+    };
+
+  } catch(e) {
+    el.innerHTML = `<div class="empty-state" style="padding:48px 0;color:var(--danger)">Error: ${escHtml(e.message)}</div>`;
+  }
+};
 
 // ─── SUPERVISORES ─────────────────────────────────────────
 moduleLoaders.supervisores = async function() {
