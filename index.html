@@ -1908,36 +1908,38 @@ moduleLoaders.trabajos = async function() {
       }).join('')}
     </div>
   ` : `
-    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;overflow:hidden">
-      <div style="overflow-x:auto">
-        <table style="width:100%;border-collapse:collapse;min-width:900px">
-          <thead>
-            <tr style="background:var(--bg3);border-bottom:1px solid var(--border)">
-              ${['Fecha','Lote','Campamento','Tipo','Descripción','Técnico','Estado',''].map(h=>
-                `<th style="padding:10px 14px;text-align:left;font-size:.72rem;color:var(--text2);font-weight:600;white-space:nowrap;text-transform:uppercase;letter-spacing:.04em">${h}</th>`
-              ).join('')}
-            </tr>
-          </thead>
-          <tbody>
-            ${trabajos.map((t,i)=>{
-              const c = estadoColor[t.estado]||'#64748b';
-              return `<tr style="border-bottom:1px solid var(--border);${i%2===0?'background:transparent':'background:rgba(255,255,255,.01)'}">
-                <td style="padding:10px 14px;font-size:.8rem;white-space:nowrap;color:var(--text2)">${escHtml(t.fecha||'')}</td>
-                <td style="padding:10px 14px;font-size:.78rem;color:var(--gold);font-weight:600;white-space:nowrap">${escHtml(t.lote||'')}</td>
-                <td style="padding:10px 14px;font-size:.8rem">${escHtml(t.campamento||'')}${t.supervisor?`<div style="font-size:.68rem;color:var(--text2)">${escHtml(t.supervisor)}</div>`:''}</td>
-                <td style="padding:10px 14px;font-size:.78rem;white-space:nowrap">${escHtml(t.tipo_trabajo||'—')}</td>
-                <td style="padding:10px 14px;font-size:.8rem;max-width:260px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(t.descripcion||'')}">${escHtml(t.descripcion||'—')}</div></td>
-                <td style="padding:10px 14px;font-size:.78rem;white-space:nowrap">${escHtml(t.tecnico||'—')}</td>
-                <td style="padding:10px 14px"><span style="background:${c}22;color:${c};border:1px solid ${c}44;padding:2px 10px;border-radius:99px;font-size:.72rem;font-weight:600;white-space:nowrap">${escHtml(t.estado||'')}</span></td>
-                <td style="padding:10px 14px;white-space:nowrap">
-                  <button class="btn btn-sm btn-outline" style="padding:4px 10px;font-size:.72rem" onclick="window._tjOpenForm(${t.id})">✏️</button>
-                  <button class="btn btn-sm" style="padding:4px 10px;font-size:.72rem;background:#ef444422;color:#ef4444;border:1px solid #ef444433;border-radius:6px;cursor:pointer;margin-left:4px" onclick="window._tjDelete(${t.id})">🗑</button>
-                </td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      ${trabajos.map(t=>{
+        const barColor = {
+          'Pendiente':'#BA7517','En Proceso':'#185FA5','Completado':'#3B6D11','Cancelado':'#A32D2D'
+        }[t.estado]||'#64748b';
+        const badgeBg = {
+          'Pendiente':'rgba(186,117,23,.15)','En Proceso':'rgba(24,95,165,.15)',
+          'Completado':'rgba(59,109,17,.15)','Cancelado':'rgba(163,45,45,.15)'
+        }[t.estado]||'rgba(100,116,139,.15)';
+        const badgeColor = barColor;
+        return `
+        <div style="display:flex;align-items:stretch;background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden;transition:border-color .15s" onmouseenter="this.style.borderColor='var(--border)'" onmouseleave="this.style.borderColor='var(--border)'">
+          <div style="width:4px;flex-shrink:0;background:${barColor}"></div>
+          <div style="flex:1;display:flex;align-items:center;gap:14px;padding:10px 14px;min-width:0">
+            <span style="font-size:.7rem;font-weight:700;color:var(--gold);background:rgba(13,148,136,.12);padding:2px 8px;border-radius:4px;white-space:nowrap;flex-shrink:0">${escHtml(t.lote||'')}</span>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:.82rem;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(t.tipo_trabajo||'Sin tipo')}${t.numero_orden?` <span style="font-size:.7rem;color:var(--text2);font-weight:400">#${escHtml(t.numero_orden)}</span>`:''}</div>
+              <div style="font-size:.73rem;color:var(--text2);margin-top:2px">${escHtml(t.campamento||'')}${t.supervisor?` · ${escHtml(t.supervisor)}`:''}</div>
+              ${t.descripcion?`<div style="font-size:.72rem;color:var(--text2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px;opacity:.7">${escHtml(t.descripcion)}</div>`:''}
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
+              <span style="background:${badgeBg};color:${badgeColor};padding:2px 10px;border-radius:99px;font-size:.7rem;font-weight:700;white-space:nowrap">${escHtml(t.estado||'')}</span>
+              <span style="font-size:.7rem;color:var(--text2)">${escHtml(t.fecha||'')}</span>
+              ${t.tecnico?`<span style="font-size:.7rem;color:var(--text2)">👷 ${escHtml(t.tecnico)}</span>`:''}
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              <button class="btn btn-sm btn-outline" style="padding:4px 9px;font-size:.72rem" onclick="window._tjOpenForm(${t.id})" title="Editar">✏️</button>
+              <button style="padding:4px 9px;font-size:.72rem;background:rgba(239,68,68,.1);color:#ef4444;border:1px solid rgba(239,68,68,.2);border-radius:6px;cursor:pointer" onclick="window._tjDelete(${t.id})" title="Eliminar">🗑</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}
     </div>
   `}
 </div>`;
