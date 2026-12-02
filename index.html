@@ -637,7 +637,7 @@ tbody td{padding:10px 12px;color:var(--text)}
       <button class="snav-item" data-mod="combustible" onclick="nav('combustible')">⛽ Combustible</button>
       <button class="snav-item" data-mod="novedades"   onclick="nav('novedades')">🪟 Novedades</button>
       <button class="snav-item" data-mod="trabajos"    onclick="nav('trabajos')">📁 Trabajos</button>
-      <button class="snav-item" data-mod="es-gastos"   onclick="nav('es-gastos')">💰 Informe de Gastos</button>
+      <button class="snav-item" data-mod="es-gastos"   onclick="nav('es-gastos')">📊 Informe Contable</button>
     </div>
     <div class="snav-group" id="snav-mantenimiento">
       <button class="snav-item" data-mod="mantenimiento" onclick="nav('mantenimiento')">📅 Mantenimiento</button>
@@ -1191,6 +1191,9 @@ moduleLoaders.dashboard = async function() {
 
 <!-- ALERTAS PÓLIZAS -->
 ${dashAlertasPolizas(pols, veh, hoy, en30)}
+
+<!-- ALERTAS MANTENIMIENTO -->
+${dashAlertasMantenimiento(veh)}
 `;
   } catch(e){ el.innerHTML=`<div class="empty-state" style="color:var(--danger)">Error: ${e.message}</div>`; toast(e.message,'error'); }
 };
@@ -1273,6 +1276,62 @@ function dashAlertasPolizas(pols, veh, hoy, en30){
         </tr></thead>
         <tbody>${en30dias.map(p=>filaPoliza(p,'#60a5fa')).join('')}</tbody>
       </table>`;
+  }
+
+  html += `</div>`;
+  return html;
+}
+
+// ─── ALERTAS MANTENIMIENTO ────────────────────────────────
+function dashAlertasMantenimiento(veh){
+  const conKm = veh.filter(v => v.km_actual != null && v.km_proximo_mantenimiento != null);
+  if(!conKm.length) return '';
+
+  const vencidos  = conKm.filter(v => v.km_actual >= v.km_proximo_mantenimiento).slice(0,10);
+  const proximo500= conKm.filter(v => v.km_actual < v.km_proximo_mantenimiento && (v.km_proximo_mantenimiento - v.km_actual) <= 500).slice(0,10);
+
+  if(!vencidos.length && !proximo500.length) return `
+    <div style="background:var(--bg2);border:1px solid #15803d55;border-radius:10px;padding:16px 20px;display:flex;align-items:center;gap:10px;margin-top:12px">
+      <span style="font-size:1.4rem">🔧</span>
+      <span style="color:#4ade80;font-size:.88rem">Todos los vehículos están al día con el mantenimiento.</span>
+    </div>`;
+
+  const fila = (v, color) => {
+    const diff = v.km_proximo_mantenimiento - v.km_actual;
+    return `<tr style="border-bottom:1px solid var(--border)">
+      <td style="padding:8px 12px;font-size:.8rem"><code style="color:var(--gold)">${escHtml(v.ficha||'')}</code></td>
+      <td style="padding:8px 12px;font-size:.8rem">${escHtml(v.placa||'—')}</td>
+      <td style="padding:8px 12px;font-size:.8rem">${escHtml(v.marca||'')} ${escHtml(v.modelo||'')}</td>
+      <td style="padding:8px 12px;font-size:.8rem;text-align:right">${Number(v.km_actual).toLocaleString('es-DO')} km</td>
+      <td style="padding:8px 12px;font-size:.8rem;text-align:right">${Number(v.km_proximo_mantenimiento).toLocaleString('es-DO')} km</td>
+      <td style="padding:8px 12px;font-size:.8rem;text-align:right"><span style="color:${color};font-weight:600">${diff<=0 ? '+'+Math.abs(diff).toLocaleString('es-DO')+' km excedido' : diff.toLocaleString('es-DO')+' km restantes'}</span></td>
+    </tr>`;
+  };
+
+  const thead = `<thead><tr style="background:var(--bg3)">
+    ${['Ficha','Placa','Vehículo','KM Actual','Próx. Mant.','Estado'].map(h=>`<th style="padding:6px 12px;font-size:.72rem;color:var(--text2);text-align:left">${h}</th>`).join('')}
+  </tr></thead>`;
+
+  let html = `<div style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-top:12px">
+    <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+      <h3 style="font-size:.95rem">🔧 Alertas de Mantenimiento</h3>
+      <button class="btn btn-sm btn-outline" onclick="nav('vehiculos')">Ver vehículos →</button>
+    </div>`;
+
+  if(vencidos.length){
+    html += `<div style="padding:10px 20px 4px;background:#ef444411;border-bottom:1px solid #ef444433">
+      <span style="font-size:.78rem;color:#ef4444;font-weight:600">🔴 KM EXCEDIDO — ${vencidos.length} vehículo(s)</span></div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:600px">${thead}<tbody>
+        ${vencidos.map(v=>fila(v,'#ef4444')).join('')}
+      </tbody></table></div>`;
+  }
+
+  if(proximo500.length){
+    html += `<div style="padding:10px 20px 4px;background:#f59e0b11;border-bottom:1px solid #f59e0b33;${vencidos.length?'border-top:1px solid var(--border)':''}">
+      <span style="font-size:.78rem;color:#f59e0b;font-weight:600">🟡 PRÓXIMOS 500 KM — ${proximo500.length} vehículo(s)</span></div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:600px">${thead}<tbody>
+        ${proximo500.map(v=>fila(v,'#f59e0b')).join('')}
+      </tbody></table></div>`;
   }
 
   html += `</div>`;
@@ -1888,6 +1947,7 @@ moduleLoaders['es-gastos'] = async function() {
       <button class="btn btn-sm ${vista===v?'btn-gold':'btn-outline'}" onclick="window._ctVista='${v}';moduleLoaders['es-gastos']()">
         ${{lote:'🏷 Por Lote',campamento:'🏕 Por Campamento',supervisor:'👷 Por Supervisor',tipo:'🔧 Por Tipo'}[v]}
       </button>`).join('')}
+      <button class="btn btn-sm btn-outline" onclick="window._ctExportCSV()" title="Exportar CSV del período">⬇ CSV</button>
     </div>
   </div>
 
@@ -1943,6 +2003,24 @@ moduleLoaders['es-gastos'] = async function() {
   :                        renderTipo(agrupar('tipo_trabajo'))}
 
 </div>`;
+
+    // ── Exportar CSV ──
+    window._ctExportCSV = () => {
+      const cols = ['fecha','periodo','año','mes','ficha','placa','marca','modelo','campamento','lote','sector','coordinador','supervisor','tipo_trabajo','categoria','taller','tecnico','estado','mano_obra','piezas','otros','monto','fuente'];
+      const header = cols.join(',');
+      const csvRows = rows.map(r => cols.map(c => {
+        const v = r[c] ?? '';
+        return typeof v === 'string' && (v.includes(',') || v.includes('"') || v.includes('\n'))
+          ? `"${v.replace(/"/g,'""')}"` : v;
+      }).join(','));
+      const blob = new Blob(['﻿'+header+'\n'+csvRows.join('\n')], {type:'text/csv;charset=utf-8'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `informe_contable_${periodoLabel.replace(/\s+/g,'_')}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast('CSV descargado','success');
+    };
 
   } catch(e) {
     el.innerHTML = `<div class="empty-state" style="padding:48px 0;color:var(--danger)">Error: ${escHtml(e.message)}</div>`;
@@ -2041,7 +2119,7 @@ moduleLoaders.trabajos = async function() {
   </div>
 
   <!-- KPIs -->
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px">
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:12px">
     ${[['Total','#0d9488',total],['Pendientes','#f59e0b',pendientes],['En Proceso','#3b82f6',enProceso],['Completados','#22c55e',completados]]
       .map(([lbl,c,v])=>`
       <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:14px 16px">
@@ -2049,6 +2127,41 @@ moduleLoaders.trabajos = async function() {
         <div style="font-size:.75rem;color:var(--text2);margin-top:2px">${lbl}</div>
       </div>`).join('')}
   </div>
+
+  <!-- Resumen por lote -->
+  ${(()=>{
+    const loteColor = {'LOTE 1':'#0d9488','LOTE 6':'#3b82f6','LOTE 7':'#a855f7'};
+    const byLote = {};
+    trabajos.forEach(t=>{
+      const k = t.lote || 'Sin Lote';
+      if(!byLote[k]) byLote[k]={lote:k,total:0,pend:0,proc:0,comp:0,canc:0};
+      byLote[k].total++;
+      if(t.estado==='Pendiente')  byLote[k].pend++;
+      if(t.estado==='En Proceso') byLote[k].proc++;
+      if(t.estado==='Completado') byLote[k].comp++;
+      if(t.estado==='Cancelado')  byLote[k].canc++;
+    });
+    const lts = Object.values(byLote).sort((a,b)=>b.total-a.total);
+    if(!lts.length) return '';
+    return `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+      ${lts.map(l=>{
+        const c = loteColor[l.lote]||'#64748b';
+        return `<div style="background:var(--bg2);border:1px solid var(--border);border-left:4px solid ${c};border-radius:8px;padding:10px 16px;flex:1;min-width:140px">
+          <div style="font-size:.78rem;font-weight:700;color:${c};margin-bottom:6px">${escHtml(l.lote)}</div>
+          <div style="display:flex;gap:10px;font-size:.72rem;color:var(--text2)">
+            <span style="color:#f59e0b">●&nbsp;${l.pend} pend.</span>
+            <span style="color:#3b82f6">●&nbsp;${l.proc} proc.</span>
+            <span style="color:#22c55e">●&nbsp;${l.comp} compl.</span>
+          </div>
+          <div style="margin-top:6px;height:4px;background:var(--bg3);border-radius:2px;overflow:hidden;display:flex">
+            <div style="width:${l.total?Math.round(l.pend/l.total*100):0}%;background:#f59e0b"></div>
+            <div style="width:${l.total?Math.round(l.proc/l.total*100):0}%;background:#3b82f6"></div>
+            <div style="width:${l.total?Math.round(l.comp/l.total*100):0}%;background:#22c55e"></div>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+  })()}
 
   <!-- Filtros -->
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px">
