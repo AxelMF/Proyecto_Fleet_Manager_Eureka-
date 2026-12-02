@@ -1734,225 +1734,214 @@ async function deleteCamp(id) {
   } catch(e){ toast(e.message,'error'); }
 }
 
-// ─── INFORME DE GASTOS EDESUR ─────────────────────────────
+// ─── INFORME CONTABLE EDESUR ───────────────────────────────
 moduleLoaders['es-gastos'] = async function() {
   const el = document.getElementById('mod-es-gastos');
   if (!el) return;
 
-  const fLote  = window._gsFiltroLote  || '';
-  const fCamp  = window._gsFiltroCamp  || '';
-  const vista  = window._gsVista       || 'lote';
+  const vista  = window._ctVista  || 'lote';
+  const fAnio  = window._ctAnio   || '';
+  const fMes   = window._ctMes    || '';
+  const fLote  = window._ctLote   || '';
 
   el.innerHTML = `<div class="empty-state" style="padding:48px 0"><div class="spinner"></div></div>`;
 
   try {
-    const { data: rows, error } = await sb.from('v_gastos_edesur').select('*');
-    if (error) throw error;
+    if (!cache.contabilidad) {
+      const { data, error } = await sb.from('v_contabilidad').select('*');
+      if (error) throw error;
+      cache.contabilidad = data || [];
+    }
+    const allRows = cache.contabilidad;
 
-    let data = rows || [];
-    if (fLote) data = data.filter(r => r.lote === fLote);
-    if (fCamp) data = data.filter(r => r.campamento_id == fCamp);
-
-    const lotes = [...new Set((rows||[]).map(r=>r.lote).filter(Boolean))].sort();
-    const camps = [...new Set((rows||[]).filter(r=>!fLote||r.lote===fLote).map(r=>JSON.stringify({id:r.campamento_id,nombre:r.campamento})))].map(s=>JSON.parse(s)).sort((a,b)=>a.nombre.localeCompare(b.nombre));
-
-    const fmt = v => 'RD$ ' + (Number(v)||0).toLocaleString('es-DO', {minimumFractionDigits:0, maximumFractionDigits:0});
-    const pct = (p,t) => t>0 ? Math.round(p/t*100)+'%' : '0%';
-
-    // ── Totales globales ──
-    const gtTotal = data.reduce((s,r)=>s+Number(r.gasto_total||0),0);
-    const gtRep   = data.reduce((s,r)=>s+Number(r.gasto_reparaciones||0),0);
-    const gtNeu   = data.reduce((s,r)=>s+Number(r.gasto_neumaticos||0),0);
-    const gtUnits = data.length;
-    const gtRepN  = data.reduce((s,r)=>s+Number(r.num_reparaciones||0),0);
-
-    // ── Agrupar por lote ──
-    const byLote = {};
-    data.forEach(r => {
-      const k = r.lote || 'Sin Lote';
-      if (!byLote[k]) byLote[k] = { lote:k, sector:'', total:0, reparaciones:0, neumaticos:0, unidades:0, num_reps:0, camps:new Set() };
-      byLote[k].total        += Number(r.gasto_total||0);
-      byLote[k].reparaciones += Number(r.gasto_reparaciones||0);
-      byLote[k].neumaticos   += Number(r.gasto_neumaticos||0);
-      byLote[k].unidades++;
-      byLote[k].num_reps     += Number(r.num_reparaciones||0);
-      byLote[k].camps.add(r.campamento);
-      byLote[k].sector       = r.sector || '';
-      byLote[k].coordinador  = r.coordinador || '';
-    });
-    const loteList = Object.values(byLote).sort((a,b)=>b.total-a.total);
-
-    // ── Agrupar por campamento ──
-    const byCamp = {};
-    data.forEach(r => {
-      const k = r.campamento || 'Sin Campamento';
-      if (!byCamp[k]) byCamp[k] = { campamento:k, lote:r.lote||'', sector:r.sector||'', coordinador:r.coordinador||'', supervisor:r.supervisor||'', total:0, reparaciones:0, neumaticos:0, unidades:0, num_reps:0 };
-      byCamp[k].total        += Number(r.gasto_total||0);
-      byCamp[k].reparaciones += Number(r.gasto_reparaciones||0);
-      byCamp[k].neumaticos   += Number(r.gasto_neumaticos||0);
-      byCamp[k].unidades++;
-      byCamp[k].num_reps     += Number(r.num_reparaciones||0);
-    });
-    const campList = Object.values(byCamp).sort((a,b)=>b.total-a.total);
-
-    // ── Top unidades por gasto ──
-    const topUnidades = [...data].sort((a,b)=>Number(b.gasto_total||0)-Number(a.gasto_total||0)).slice(0,15);
-
-    // ── Barra de progreso ──
-    const bar = (val, total, color) => {
-      const w = total > 0 ? Math.max(2, Math.round(val/total*100)) : 0;
-      return `<div style="height:6px;background:var(--bg3);border-radius:3px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${w}%;background:${color};border-radius:3px;transition:width .4s"></div></div>`;
-    };
+    const fmt  = v => 'RD$ ' + (Number(v)||0).toLocaleString('es-DO',{minimumFractionDigits:0,maximumFractionDigits:0});
+    const pct  = (p,t) => t>0 ? Math.round(p/t*100)+'%' : '0%';
     const loteColor = {'LOTE 1':'#0d9488','LOTE 6':'#3b82f6','LOTE 7':'#a855f7'};
-    const getLoteColor = l => loteColor[l] || '#64748b';
+    const glc  = l => loteColor[l] || '#64748b';
+    const MESES = ['','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+
+    const anios = [...new Set(allRows.map(r=>r.año).filter(Boolean))].sort((a,b)=>b-a);
+    const lotes = [...new Set(allRows.map(r=>r.lote).filter(Boolean))].sort();
+
+    // filtrar por año / mes / lote
+    let rows = allRows;
+    if (fAnio) rows = rows.filter(r => String(r.año) === String(fAnio));
+    if (fMes)  rows = rows.filter(r => String(r.mes)  === String(fMes));
+    if (fLote) rows = rows.filter(r => r.lote === fLote);
+
+    // meses disponibles en la selección de año
+    const mesesDisp = fAnio
+      ? [...new Set(allRows.filter(r=>String(r.año)===String(fAnio)).map(r=>r.mes))].sort((a,b)=>a-b)
+      : [];
+
+    // KPIs globales
+    const gtTotal = rows.reduce((s,r)=>s+Number(r.monto||0),0);
+    const gtMano  = rows.reduce((s,r)=>s+Number(r.mano_obra||0),0);
+    const gtPzas  = rows.reduce((s,r)=>s+Number(r.piezas||0),0);
+    const gtOtros = rows.reduce((s,r)=>s+Number(r.otros||0),0);
+    const gtN     = rows.length;
+
+    // agrupadores
+    const agrupar = (key) => {
+      const map = {};
+      rows.forEach(r => {
+        const k = r[key] || 'Sin datos';
+        if (!map[k]) map[k] = {key:k, lote:r.lote||'', sector:r.sector||'', coordinador:r.coordinador||'', supervisor:r.supervisor||'', total:0, mano:0, pzas:0, otros:0, n:0};
+        map[k].total += Number(r.monto||0);
+        map[k].mano  += Number(r.mano_obra||0);
+        map[k].pzas  += Number(r.piezas||0);
+        map[k].otros += Number(r.otros||0);
+        map[k].n++;
+      });
+      return Object.values(map).sort((a,b)=>b.total-a.total);
+    };
+
+    const bar3 = (mano, pzas, otros, total) => {
+      const wm = total>0?Math.max(1,Math.round(mano/total*100)):0;
+      const wp = total>0?Math.max(1,Math.round(pzas/total*100)):0;
+      const wo = total>0?Math.max(1,Math.round(otros/total*100)):0;
+      return `<div style="height:5px;background:var(--bg3);border-radius:3px;overflow:hidden;display:flex;margin-top:4px">
+        <div style="width:${wm}%;background:#f59e0b"></div>
+        <div style="width:${wp}%;background:#3b82f6"></div>
+        <div style="width:${wo}%;background:#10b981"></div>
+      </div>`;
+    };
+
+    const renderList = (items, labelKey, colorFn) => items.length === 0
+      ? `<div class="empty-state" style="padding:32px 0">Sin registros para el período</div>`
+      : `<div style="display:flex;flex-direction:column;gap:6px">
+      ${items.map(it=>{
+        const c = colorFn ? colorFn(it) : '#64748b';
+        return `
+        <div style="display:flex;align-items:stretch;background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden">
+          <div style="width:4px;background:${c};flex-shrink:0"></div>
+          <div style="flex:1;padding:11px 16px;min-width:0">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
+              <div style="min-width:0">
+                <div style="font-size:.85rem;font-weight:600;color:var(--text)">${escHtml(it.key)}</div>
+                ${it.supervisor?`<div style="font-size:.7rem;color:var(--gold);margin-top:1px">👷 ${escHtml(it.supervisor)}</div>`:''}
+                ${it.lote&&labelKey!=='lote'?`<div style="font-size:.68rem;color:${glc(it.lote)};margin-top:1px">${escHtml(it.lote)}</div>`:''}
+              </div>
+              <div style="text-align:right;flex-shrink:0">
+                <div style="font-size:1rem;font-weight:700;color:var(--gold)">${fmt(it.total)}</div>
+                <div style="font-size:.68rem;color:var(--text2)">${pct(it.total,gtTotal)} · ${it.n} reg.</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:16px;margin-top:8px;flex-wrap:wrap">
+              ${[['Mano de Obra',it.mano,'#f59e0b'],['Piezas',it.pzas,'#3b82f6'],['Otros',it.otros,'#10b981']].map(([lbl,v,col])=>`
+              <div>
+                <div style="font-size:.65rem;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">${lbl}</div>
+                <div style="font-size:.8rem;font-weight:600;color:${col}">${v>0?fmt(v):'—'}</div>
+              </div>`).join('')}
+            </div>
+            ${bar3(it.mano,it.pzas,it.otros,it.total)}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+    // vista tipo-trabajo: sin color de lote
+    const renderTipo = (items) => items.length === 0
+      ? `<div class="empty-state" style="padding:32px 0">Sin registros para el período</div>`
+      : `<div style="display:flex;flex-direction:column;gap:6px">
+      ${items.map((it,i)=>{
+        const palette = ['#f59e0b','#3b82f6','#a855f7','#10b981','#ef4444','#f97316','#06b6d4','#8b5cf6'];
+        const c = palette[i % palette.length];
+        return `
+        <div style="display:flex;align-items:center;background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden">
+          <div style="width:4px;min-height:52px;background:${c};flex-shrink:0"></div>
+          <div style="flex:1;display:flex;align-items:center;gap:16px;padding:10px 16px;flex-wrap:wrap">
+            <div style="min-width:140px">
+              <div style="font-size:.85rem;font-weight:600">${escHtml(it.key)}</div>
+              <div style="font-size:.68rem;color:var(--text2);margin-top:1px">${it.n} registros</div>
+            </div>
+            <div style="flex:1;min-width:200px">
+              ${bar3(it.mano,it.pzas,it.otros,it.total)}
+              <div style="display:flex;gap:12px;margin-top:5px;flex-wrap:wrap">
+                ${[['M.Obra',it.mano,'#f59e0b'],['Piezas',it.pzas,'#3b82f6'],['Otros',it.otros,'#10b981']].map(([lbl,v,col])=>v>0?`<span style="font-size:.67rem;color:${col}">${lbl}: ${fmt(v)}</span>`:'').join('')}
+              </div>
+            </div>
+            <div style="text-align:right;flex-shrink:0">
+              <div style="font-size:.95rem;font-weight:700;color:var(--gold)">${fmt(it.total)}</div>
+              <div style="font-size:.68rem;color:var(--text2)">${pct(it.total,gtTotal)}</div>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+    const periodoLabel = fAnio
+      ? (fMes ? `${MESES[Number(fMes)]} ${fAnio}` : `Año ${fAnio}`)
+      : 'Todo el tiempo';
 
     el.innerHTML = `
 <div style="padding:24px;max-width:1400px;margin:0 auto">
 
   <!-- Header -->
-  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px">
     <div>
-      <h2 style="font-family:'Syne',sans-serif;font-size:1.4rem;color:var(--text);margin-bottom:2px">💰 Informe de Gastos — Edesur</h2>
-      <div style="font-size:.8rem;color:var(--text2)">${gtUnits} unidades · ${data.reduce((s,r)=>s+(r.gasto_total>0?1:0),0)} con gastos registrados</div>
+      <h2 style="font-family:'Syne',sans-serif;font-size:1.4rem;color:var(--text);margin-bottom:2px">📊 Informe Contable — Edesur</h2>
+      <div style="font-size:.8rem;color:var(--text2)">${periodoLabel} · ${gtN} registros</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn btn-sm ${vista==='lote'?'btn-gold':'btn-outline'}"      onclick="window._gsVista='lote';moduleLoaders['es-gastos']()">🏷 Por Lote</button>
-      <button class="btn btn-sm ${vista==='campamento'?'btn-gold':'btn-outline'}" onclick="window._gsVista='campamento';moduleLoaders['es-gastos']()">🏕 Por Campamento</button>
-      <button class="btn btn-sm ${vista==='unidad'?'btn-gold':'btn-outline'}"    onclick="window._gsVista='unidad';moduleLoaders['es-gastos']()">🚗 Por Unidad</button>
+      ${['lote','campamento','supervisor','tipo'].map(v=>`
+      <button class="btn btn-sm ${vista===v?'btn-gold':'btn-outline'}" onclick="window._ctVista='${v}';moduleLoaders['es-gastos']()">
+        ${{lote:'🏷 Por Lote',campamento:'🏕 Por Campamento',supervisor:'👷 Por Supervisor',tipo:'🔧 Por Tipo'}[v]}
+      </button>`).join('')}
     </div>
   </div>
 
-  <!-- KPIs -->
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px">
-    ${[
-      ['Gasto Total',    gtTotal, '#0d9488'],
-      ['Reparaciones',   gtRep,   '#f59e0b'],
-      ['Neumáticos',     gtNeu,   '#3b82f6'],
-    ].map(([lbl,v,c])=>`
-      <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:14px 16px">
-        <div style="font-size:1.3rem;font-weight:700;color:${c}">${fmt(v)}</div>
-        <div style="font-size:.73rem;color:var(--text2);margin-top:3px">${lbl}</div>
-        ${gtTotal>0&&lbl!=='Gasto Total'?`<div style="font-size:.68rem;color:var(--text2);margin-top:2px">${pct(v,gtTotal)} del total</div>`:''}
-      </div>`).join('')}
-    <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid #ef4444;border-radius:12px;padding:14px 16px">
-      <div style="font-size:1.3rem;font-weight:700;color:#ef4444">${gtRepN}</div>
-      <div style="font-size:.73rem;color:var(--text2);margin-top:3px">Órdenes de Reparación</div>
-    </div>
-  </div>
-
-  <!-- Filtros -->
-  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
-    <select class="filter-select" onchange="window._gsFiltroLote=this.value;window._gsFiltroCamp='';moduleLoaders['es-gastos']()">
+  <!-- Filtros de período -->
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;align-items:center">
+    <select class="filter-select" onchange="window._ctAnio=this.value;window._ctMes='';delete cache.contabilidad;moduleLoaders['es-gastos']()">
+      <option value="">Todos los años</option>
+      ${anios.map(a=>`<option value="${a}"${fAnio==a?' selected':''}>${a}</option>`).join('')}
+    </select>
+    ${fAnio ? `
+    <select class="filter-select" onchange="window._ctMes=this.value;moduleLoaders['es-gastos']()">
+      <option value="">Todo el año</option>
+      ${mesesDisp.map(m=>`<option value="${m}"${fMes==m?' selected':''}>${MESES[m]}</option>`).join('')}
+    </select>` : ''}
+    <select class="filter-select" onchange="window._ctLote=this.value;moduleLoaders['es-gastos']()">
       <option value="">Todos los lotes</option>
       ${lotes.map(l=>`<option value="${escHtml(l)}"${fLote===l?' selected':''}>${escHtml(l)}</option>`).join('')}
     </select>
-    <select class="filter-select" onchange="window._gsFiltroCamp=this.value;moduleLoaders['es-gastos']()">
-      <option value="">Todos los campamentos</option>
-      ${camps.map(c=>`<option value="${c.id}"${fCamp==c.id?' selected':''}>${escHtml(c.nombre)}</option>`).join('')}
-    </select>
-    ${fLote||fCamp?`<button class="btn btn-sm btn-outline" onclick="window._gsFiltroLote='';window._gsFiltroCamp='';moduleLoaders['es-gastos']()">✕ Limpiar</button>`:''}
+    ${fAnio||fMes||fLote?`<button class="btn btn-sm btn-outline" onclick="window._ctAnio='';window._ctMes='';window._ctLote='';moduleLoaders['es-gastos']()">✕ Limpiar</button>`:''}
   </div>
 
-  <!-- Contenido por vista -->
-  ${vista === 'lote' ? `
-    <div style="display:flex;flex-direction:column;gap:10px">
-      ${loteList.map(l=>{
-        const c = getLoteColor(l.lote);
-        return `
-        <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;overflow:hidden">
-          <div style="display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--border)">
-            <div style="width:4px;height:40px;border-radius:2px;background:${c};flex-shrink:0"></div>
-            <div style="flex:1">
-              <div style="font-size:.95rem;font-weight:700;color:${c}">${escHtml(l.lote)}</div>
-              <div style="font-size:.75rem;color:var(--text2);margin-top:1px">${escHtml(l.sector)} · ${escHtml(l.coordinador)} · ${l.unidades} unidades · ${[...l.camps].length} campamentos</div>
-            </div>
-            <div style="text-align:right">
-              <div style="font-size:1.1rem;font-weight:700;color:var(--text)">${fmt(l.total)}</div>
-              <div style="font-size:.7rem;color:var(--text2)">${pct(l.total,gtTotal)} del total</div>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:0">
-            ${[
-              ['Reparaciones', l.reparaciones, '#f59e0b'],
-              ['Neumáticos',   l.neumaticos,   '#3b82f6'],
-              ['Órdenes',      l.num_reps,      '#ef4444', true],
-            ].map(([lbl,v,col,isCount],i)=>`
-              <div style="padding:12px 18px;${i<3?'border-right:1px solid var(--border)':''}">
-                <div style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">${lbl}</div>
-                <div style="font-size:.95rem;font-weight:600;color:${col};margin-top:2px">${isCount?v:fmt(v)}</div>
-                ${!isCount?bar(v,l.total,col):''}
-              </div>`).join('')}
-          </div>
-        </div>`;
-      }).join('')}
+  <!-- KPIs -->
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px">
+    ${[
+      ['Total Período', gtTotal, 'var(--gold)'],
+      ['Mano de Obra',  gtMano,  '#f59e0b'],
+      ['Piezas',        gtPzas,  '#3b82f6'],
+      ['Otros',         gtOtros, '#10b981'],
+    ].map(([lbl,v,c])=>`
+      <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:14px 16px">
+        <div style="font-size:1.2rem;font-weight:700;color:${c}">${fmt(v)}</div>
+        <div style="font-size:.73rem;color:var(--text2);margin-top:3px">${lbl}</div>
+        ${gtTotal>0&&lbl!=='Total Período'?`<div style="font-size:.65rem;color:var(--text2);margin-top:2px">${pct(v,gtTotal)} del total</div>`:''}
+      </div>`).join('')}
+    <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid #ef4444;border-radius:12px;padding:14px 16px">
+      <div style="font-size:1.2rem;font-weight:700;color:#ef4444">${gtN}</div>
+      <div style="font-size:.73rem;color:var(--text2);margin-top:3px">Registros</div>
     </div>
+  </div>
 
-  ` : vista === 'campamento' ? `
-    <div style="display:flex;flex-direction:column;gap:6px">
-      ${campList.map(c=>{
-        const lc = getLoteColor(c.lote);
-        return `
-        <div style="display:flex;align-items:center;background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden">
-          <div style="width:4px;min-height:60px;background:${lc};flex-shrink:0"></div>
-          <div style="flex:1;display:flex;align-items:center;gap:14px;padding:10px 16px;min-width:0;flex-wrap:wrap">
-            <div style="min-width:140px">
-              <div style="font-size:.82rem;font-weight:600">${escHtml(c.campamento)}</div>
-              <div style="font-size:.7rem;color:var(--text2);margin-top:2px">${escHtml(c.lote)} · ${escHtml(c.sector)}</div>
-              ${c.supervisor?`<div style="font-size:.68rem;color:var(--gold);margin-top:1px">👷 ${escHtml(c.supervisor)}</div>`:''}
-            </div>
-            <div style="flex:1;min-width:200px">
-              <div style="display:flex;justify-content:space-between;font-size:.68rem;color:var(--text2);margin-bottom:3px">
-                <span>Reparaciones ${fmt(c.reparaciones)}</span>
-                <span>Neumáticos ${fmt(c.neumaticos)}</span>
-              </div>
-              <div style="height:6px;background:var(--bg3);border-radius:3px;overflow:hidden;display:flex">
-                <div style="height:100%;width:${c.total>0?Math.round(c.reparaciones/c.total*100):0}%;background:#f59e0b;transition:width .4s"></div>
-                <div style="height:100%;width:${c.total>0?Math.round(c.neumaticos/c.total*100):0}%;background:#3b82f6;transition:width .4s"></div>
-              </div>
-            </div>
-            <div style="display:flex;gap:20px;flex-shrink:0">
-              <div style="text-align:center"><div style="font-size:.7rem;color:var(--text2)">Unidades</div><div style="font-size:.88rem;font-weight:600">${c.unidades}</div></div>
-              <div style="text-align:center"><div style="font-size:.7rem;color:var(--text2)">Órdenes</div><div style="font-size:.88rem;font-weight:600;color:#ef4444">${c.num_reps}</div></div>
-              <div style="text-align:right"><div style="font-size:.7rem;color:var(--text2)">Total</div><div style="font-size:.95rem;font-weight:700;color:var(--gold)">${fmt(c.total)}</div></div>
-            </div>
-          </div>
-        </div>`;
-      }).join('')}
-    </div>
+  <!-- Leyenda colores -->
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+    ${[['Mano de Obra','#f59e0b'],['Piezas','#3b82f6'],['Otros/Repuestos','#10b981']].map(([lbl,c])=>`
+    <div style="display:flex;align-items:center;gap:5px;font-size:.72rem;color:var(--text2)">
+      <div style="width:10px;height:10px;border-radius:2px;background:${c}"></div>${lbl}
+    </div>`).join('')}
+  </div>
 
-  ` : `
-    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;overflow:hidden">
-      <div style="overflow-x:auto">
-        <table style="width:100%;border-collapse:collapse;min-width:780px">
-          <thead>
-            <tr style="background:var(--bg3);border-bottom:1px solid var(--border)">
-              ${['Unidad','Campamento','Lote','Reparaciones','Neumáticos','Total','Órdenes'].map(h=>
-                `<th style="padding:9px 14px;text-align:left;font-size:.7rem;color:var(--text2);font-weight:600;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap">${h}</th>`
-              ).join('')}
-            </tr>
-          </thead>
-          <tbody>
-            ${topUnidades.map((r,i)=>{
-              const lc = getLoteColor(r.lote);
-              return `<tr style="border-bottom:1px solid var(--border)">
-                <td style="padding:9px 14px">
-                  <div style="font-size:.82rem;font-weight:600">${escHtml(r.ficha||'')}</div>
-                  <div style="font-size:.7rem;color:var(--text2)">${escHtml(r.placa||'')} · ${escHtml(r.marca||'')} ${escHtml(r.modelo||'')}</div>
-                </td>
-                <td style="padding:9px 14px;font-size:.8rem">${escHtml(r.campamento||'—')}</td>
-                <td style="padding:9px 14px"><span style="font-size:.7rem;font-weight:700;color:${lc};background:${lc}22;padding:2px 8px;border-radius:4px;white-space:nowrap">${escHtml(r.lote||'—')}</span></td>
-                <td style="padding:9px 14px;font-size:.8rem;color:#f59e0b;font-weight:600">${Number(r.gasto_reparaciones)>0?fmt(r.gasto_reparaciones):'—'}</td>
-                <td style="padding:9px 14px;font-size:.8rem;color:#3b82f6;font-weight:600">${Number(r.gasto_neumaticos)>0?fmt(r.gasto_neumaticos):'—'}</td>
-                <td style="padding:9px 14px;font-size:.88rem;font-weight:700;color:var(--gold)">${Number(r.gasto_total)>0?fmt(r.gasto_total):'—'}</td>
-                <td style="padding:9px 14px;font-size:.82rem;text-align:center;color:#ef4444;font-weight:600">${r.num_reparaciones||0}</td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-      ${data.length>15?`<div style="padding:10px 16px;font-size:.75rem;color:var(--text2);border-top:1px solid var(--border)">Mostrando top 15 de ${data.length} unidades. Usa los filtros para acotar.</div>`:''}
-    </div>
-  `}
+  <!-- Contenido -->
+  ${vista==='lote'       ? renderList(agrupar('lote'),       'lote',       it=>glc(it.key))
+  : vista==='campamento' ? renderList(agrupar('campamento'), 'campamento', it=>glc(it.lote))
+  : vista==='supervisor' ? renderList(agrupar('supervisor'), 'supervisor', it=>glc(it.lote))
+  :                        renderTipo(agrupar('tipo_trabajo'))}
+
 </div>`;
 
   } catch(e) {
