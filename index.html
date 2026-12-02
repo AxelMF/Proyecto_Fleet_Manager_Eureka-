@@ -604,7 +604,8 @@ tbody td{padding:10px 12px;color:var(--text)}
         <button class="tnav-sec"        data-sec="flota"         onclick="navSection('flota',event)">🏗️ Edesur</button>
         <button class="tnav-sec"        data-sec="mantenimiento" onclick="navSection('mantenimiento',event)">🔨 Mantenimiento</button>
         <button class="tnav-sec"        data-sec="inventario"    onclick="navSection('inventario',event)">🏪 Inventario</button>
-        <button class="tnav-sec"        data-sec="mini-trucks"   onclick="navSection('mini-trucks',event)">🚛 Edeeste</button>
+        <button class="tnav-sec"        data-sec="edeeste"       onclick="navSection('edeeste',event)">⚡ Edeeste</button>
+        <button class="tnav-sec"        data-sec="mini-trucks"   onclick="navSection('mini-trucks',event)">🚛 Mini Trucks</button>
         <button class="tnav-sec"        data-sec="proveedores"   onclick="navSection('proveedores',event)">🏭 Proveedores</button>
         <button class="tnav-sec"        data-sec="admin"         onclick="navSection('admin',event)">⚙️ Admin</button>
       </div>
@@ -651,6 +652,10 @@ tbody td{padding:10px 12px;color:var(--text)}
       <button class="snav-item" data-mod="inventario" onclick="nav('inventario')">🏪 Inventario</button>
       <button class="snav-item" data-mod="neumaticos" onclick="nav('neumaticos')">⭕ Neumáticos</button>
       <button class="snav-item" data-mod="baterias"   onclick="nav('baterias')">⚡ Baterías</button>
+    </div>
+    <div class="snav-group" id="snav-edeeste">
+      <button class="snav-item" data-mod="ee-trabajos" onclick="nav('ee-trabajos')">📁 Trabajos de Campo</button>
+      <button class="snav-item" data-mod="ee-gastos"   onclick="nav('ee-gastos')">📊 Informe Contable</button>
     </div>
     <div class="snav-group" id="snav-mini-trucks">
       <button class="snav-item" data-mod="mt-dashboard"    onclick="nav('mt-dashboard')">📊 Dashboard</button>
@@ -758,7 +763,9 @@ tbody td{padding:10px 12px;color:var(--text)}
     <div id="mod-polizas" class="module"><div class="empty-state">Cargando pólizas…</div></div>
     <div id="mod-novedades" class="module"><div class="empty-state">Cargando novedades…</div></div>
     <div id="mod-trabajos"  class="module"><div class="empty-state">Cargando trabajos…</div></div>
-    <div id="mod-es-gastos" class="module"><div class="empty-state">Cargando gastos…</div></div>
+    <div id="mod-es-gastos"   class="module"><div class="empty-state">Cargando gastos…</div></div>
+    <div id="mod-ee-trabajos" class="module"><div class="empty-state">Cargando trabajos Edeeste…</div></div>
+    <div id="mod-ee-gastos"   class="module"><div class="empty-state">Cargando informe Edeeste…</div></div>
     <div id="mod-pinchazos" class="module"><div class="empty-state">Cargando pinchazos…</div></div>
     <div id="mod-reparaciones" class="module"><div class="empty-state">Cargando reparaciones…</div></div>
     <div id="mod-neumaticos" class="module"><div class="empty-state">Cargando neumáticos…</div></div>
@@ -899,6 +906,7 @@ const SECTIONS = {
   flota:         ['vehiculos','conductores','campamentos','supervisores','polizas','combustible','novedades','trabajos','es-gastos'],
   mantenimiento: ['mantenimiento','reparaciones','pinchazos','mecanica','mecanica-dash','historial'],
   inventario:    ['inventario','neumaticos','baterias'],
+  edeeste:       ['ee-trabajos','ee-gastos'],
   'mini-trucks': ['mt-dashboard','mt-unidades','mt-conductores','mt-combustible','mt-kilometraje','mt-herramientas','mt-asignaciones','mt-reparaciones','mt-hidraulico','mt-proyecto','mt-polizas','mt-novedades'],
   proveedores:   ['pt-dashboard','pt-proveedores','pt-talleres','pt-cotizaciones','pt-evaluaciones'],
   admin:         ['compras','gastos','usuarios','portal-mec'],
@@ -2457,6 +2465,425 @@ moduleLoaders.trabajos = async function() {
 
   } catch(e) {
     el.innerHTML = `<div class="empty-state" style="padding:48px 0;color:var(--danger)">Error: ${escHtml(e.message)}</div>`;
+  }
+};
+
+// ─── EDEESTE: TRABAJOS DE CAMPO ───────────────────────────
+moduleLoaders['ee-trabajos'] = async function() {
+  const el = document.getElementById('mod-ee-trabajos');
+  if (!el) return;
+
+  const fLote = window._eeFiltroLote || '';
+  const fZona = window._eeFiltroZona || '';
+  const fSup  = window._eeFiltroSup  || '';
+  const fBus  = window._eeBus        || '';
+  const vista = window._eeVista      || 'lista';
+
+  el.innerHTML = `<div class="empty-state" style="padding:48px 0"><div class="spinner"></div></div>`;
+
+  try {
+    const [rCat, rTrab] = await Promise.all([
+      sb.from('catalogo_operativo_ee').select('*').order('lote').order('zona'),
+      sb.from('trabajos_ee').select('*').order('fecha', {ascending:false})
+    ]);
+    if (rCat.error) throw rCat.error;
+    if (rTrab.error) throw rTrab.error;
+
+    const catalogo = rCat.data || [];
+    let trabajos   = rTrab.data || [];
+
+    const lotes   = [...new Set(catalogo.map(c=>c.lote))].sort();
+    const zonasFilt = [...new Set(catalogo.filter(c=>!fLote||c.lote===fLote).map(c=>c.zona))].sort();
+    const supsFilt  = [...new Set(catalogo.filter(c=>(!fLote||c.lote===fLote)&&(!fZona||c.zona===fZona)).map(c=>c.supervisor).filter(Boolean))].sort();
+
+    if (fLote) trabajos = trabajos.filter(t=>t.lote===fLote);
+    if (fZona) trabajos = trabajos.filter(t=>t.zona===fZona);
+    if (fSup)  trabajos = trabajos.filter(t=>t.supervisor===fSup);
+    if (fBus) {
+      const q = fBus.toLowerCase();
+      trabajos = trabajos.filter(t=>
+        (t.descripcion||'').toLowerCase().includes(q)||
+        (t.tipo_trabajo||'').toLowerCase().includes(q)||
+        (t.numero_orden||'').toLowerCase().includes(q)||
+        (t.tecnico||'').toLowerCase().includes(q)
+      );
+    }
+
+    const hayFiltros = fLote||fZona||fSup||fBus;
+    const loteColor  = {'LOTE 14':'#f97316','LOTE 15':'#06b6d4'};
+    const glc = l => loteColor[l]||'#64748b';
+    const estadoColor = {Pendiente:'#f59e0b','En Proceso':'#3b82f6',Completado:'#22c55e',Cancelado:'#ef4444'};
+
+    const total      = trabajos.length;
+    const pendientes = trabajos.filter(t=>t.estado==='Pendiente').length;
+    const enProceso  = trabajos.filter(t=>t.estado==='En Proceso').length;
+    const completados= trabajos.filter(t=>t.estado==='Completado').length;
+
+    el.innerHTML = `
+<div style="padding:24px;max-width:1400px;margin:0 auto">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px">
+    <div>
+      <h2 style="font-family:'Syne',sans-serif;font-size:1.4rem;color:var(--text);margin-bottom:2px">📁 Trabajos de Campo — Edeeste</h2>
+      <div style="font-size:.8rem;color:var(--text2)">${total} registro${total!==1?'s':''} ${hayFiltros?'(filtrados)':''}</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-sm ${vista==='lista'?'btn-gold':'btn-outline'}" onclick="window._eeVista='lista';moduleLoaders['ee-trabajos']()">≡ Lista</button>
+      <button class="btn btn-sm ${vista==='kanban'?'btn-gold':'btn-outline'}" onclick="window._eeVista='kanban';moduleLoaders['ee-trabajos']()">📌 Kanban</button>
+      <button class="btn btn-gold btn-sm" onclick="window._eeOpenForm(null)">+ Nuevo Trabajo</button>
+      <button class="btn btn-sm btn-outline" onclick="window._eeExportCSV()" title="Exportar CSV">⬇ CSV</button>
+    </div>
+  </div>
+
+  <!-- KPIs -->
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:12px">
+    ${[['Total','#0d9488',total],['Pendientes','#f59e0b',pendientes],['En Proceso','#3b82f6',enProceso],['Completados','#22c55e',completados]]
+      .map(([lbl,c,v])=>`
+      <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:14px 16px">
+        <div style="font-size:1.6rem;font-weight:700;color:${c}">${v}</div>
+        <div style="font-size:.75rem;color:var(--text2);margin-top:2px">${lbl}</div>
+      </div>`).join('')}
+  </div>
+
+  <!-- Resumen por lote -->
+  ${(()=>{
+    const byLote={};
+    trabajos.forEach(t=>{
+      const k=t.lote||'Sin Lote';
+      if(!byLote[k]) byLote[k]={lote:k,total:0,pend:0,proc:0,comp:0};
+      byLote[k].total++; if(t.estado==='Pendiente')byLote[k].pend++; if(t.estado==='En Proceso')byLote[k].proc++; if(t.estado==='Completado')byLote[k].comp++;
+    });
+    const lts=Object.values(byLote).sort((a,b)=>b.total-a.total);
+    if(!lts.length) return '';
+    return `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+      ${lts.map(l=>{const c=glc(l.lote);return `<div style="background:var(--bg2);border:1px solid var(--border);border-left:4px solid ${c};border-radius:8px;padding:10px 16px;flex:1;min-width:140px">
+        <div style="font-size:.78rem;font-weight:700;color:${c};margin-bottom:6px">${escHtml(l.lote)}</div>
+        <div style="display:flex;gap:10px;font-size:.72rem;color:var(--text2)">
+          <span style="color:#f59e0b">●&nbsp;${l.pend} pend.</span>
+          <span style="color:#3b82f6">●&nbsp;${l.proc} proc.</span>
+          <span style="color:#22c55e">●&nbsp;${l.comp} compl.</span>
+        </div>
+        <div style="margin-top:6px;height:4px;background:var(--bg3);border-radius:2px;overflow:hidden;display:flex">
+          <div style="width:${l.total?Math.round(l.pend/l.total*100):0}%;background:#f59e0b"></div>
+          <div style="width:${l.total?Math.round(l.proc/l.total*100):0}%;background:#3b82f6"></div>
+          <div style="width:${l.total?Math.round(l.comp/l.total*100):0}%;background:#22c55e"></div>
+        </div>
+      </div>`}).join('')}
+    </div>`;
+  })()}
+
+  <!-- Filtros -->
+  <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:130px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Lote</label>
+        <select class="filter-select" onchange="window._eeFiltroLote=this.value;window._eeFiltroZona='';window._eeFiltroSup='';moduleLoaders['ee-trabajos']()">
+          <option value="">Todos</option>
+          ${lotes.map(l=>`<option value="${escHtml(l)}"${fLote===l?' selected':''}>${escHtml(l)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:200px;flex:1">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Zona</label>
+        <select class="filter-select" onchange="window._eeFiltroZona=this.value;window._eeFiltroSup='';moduleLoaders['ee-trabajos']()">
+          <option value="">Todas</option>
+          ${zonasFilt.map(z=>`<option value="${escHtml(z)}"${fZona===z?' selected':''}>${escHtml(z)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:160px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Supervisor</label>
+        <select class="filter-select" onchange="window._eeFiltroSup=this.value;moduleLoaders['ee-trabajos']()">
+          <option value="">Todos</option>
+          ${supsFilt.map(s=>`<option value="${escHtml(s)}"${fSup===s?' selected':''}>${escHtml(s)}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:180px">
+        <label style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em">Buscar</label>
+        <input type="text" class="filter-select" placeholder="Descripción, técnico, orden…" value="${escHtml(fBus)}" oninput="window._eeBus=this.value;moduleLoaders['ee-trabajos']()">
+      </div>
+      ${hayFiltros?`<button class="btn btn-sm btn-outline" style="align-self:flex-end" onclick="window._eeFiltroLote='';window._eeFiltroZona='';window._eeFiltroSup='';window._eeBus='';moduleLoaders['ee-trabajos']()">✕ Limpiar</button>`:''}
+    </div>
+  </div>
+
+  <!-- Contenido -->
+  ${total===0 ? `
+    <div class="empty-state" style="padding:60px 0">
+      <div style="font-size:2.5rem;margin-bottom:12px">📋</div>
+      <div style="font-size:1rem;color:var(--text2)">${hayFiltros?'Sin resultados para los filtros aplicados':'No hay trabajos registrados aún'}</div>
+      ${!hayFiltros?`<button class="btn btn-gold" style="margin-top:16px" onclick="window._eeOpenForm(null)">+ Registrar primer trabajo</button>`:''}
+    </div>
+  ` : vista==='kanban' ? `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px">
+      ${['Pendiente','En Proceso','Completado','Cancelado'].map(est=>{
+        const col=trabajos.filter(t=>t.estado===est);
+        const c=estadoColor[est]||'#64748b';
+        return `<div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:12px">
+          <div style="font-size:.8rem;font-weight:700;color:${c};margin-bottom:12px;display:flex;justify-content:space-between">
+            <span>${est}</span><span style="background:${c}22;padding:1px 8px;border-radius:99px">${col.length}</span>
+          </div>
+          ${col.length===0?`<div style="font-size:.78rem;color:var(--text2);text-align:center;padding:16px 0">Sin registros</div>`
+            :col.map(t=>`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;cursor:pointer" onclick="window._eeOpenForm(${t.id})">
+              <div style="font-size:.8rem;font-weight:600;color:var(--text);margin-bottom:4px">${escHtml(t.tipo_trabajo||'Sin tipo')}</div>
+              <div style="font-size:.72rem;color:${glc(t.lote)}">${escHtml(t.lote||'')} · ${escHtml(t.zona||'')}</div>
+              <div style="font-size:.72rem;color:var(--text2)">${escHtml(t.fecha||'')}</div>
+              ${t.tecnico?`<div style="font-size:.7rem;color:var(--gold);margin-top:4px">👷 ${escHtml(t.tecnico)}</div>`:''}
+            </div>`).join('')}
+        </div>`;
+      }).join('')}
+    </div>
+  ` : `
+    <div style="display:flex;flex-direction:column;gap:6px">
+      ${trabajos.map(t=>{
+        const barColor={Pendiente:'#BA7517','En Proceso':'#185FA5',Completado:'#3B6D11',Cancelado:'#A32D2D'}[t.estado]||'#64748b';
+        const badgeBg={Pendiente:'rgba(186,117,23,.15)','En Proceso':'rgba(24,95,165,.15)',Completado:'rgba(59,109,17,.15)',Cancelado:'rgba(163,45,45,.15)'}[t.estado]||'rgba(100,116,139,.15)';
+        const lc=glc(t.lote);
+        return `<div style="display:flex;align-items:stretch;background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden">
+          <div style="width:4px;flex-shrink:0;background:${barColor}"></div>
+          <div style="flex:1;display:flex;align-items:center;gap:14px;padding:10px 14px;min-width:0">
+            <span style="font-size:.7rem;font-weight:700;color:${lc};background:${lc}22;padding:2px 8px;border-radius:4px;white-space:nowrap;flex-shrink:0">${escHtml(t.lote||'')}</span>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:.82rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(t.tipo_trabajo||'Sin tipo')}${t.numero_orden?` <span style="font-size:.7rem;color:var(--text2);font-weight:400">#${escHtml(t.numero_orden)}</span>`:''}</div>
+              <div style="font-size:.73rem;color:var(--text2);margin-top:2px">${escHtml(t.zona||'')}${t.supervisor?` · ${escHtml(t.supervisor)}`:''}</div>
+              ${t.descripcion?`<div style="font-size:.72rem;color:var(--text2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px;opacity:.7">${escHtml(t.descripcion)}</div>`:''}
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
+              <span style="background:${badgeBg};color:${barColor};padding:2px 10px;border-radius:99px;font-size:.7rem;font-weight:700;white-space:nowrap">${escHtml(t.estado||'')}</span>
+              <span style="font-size:.7rem;color:var(--text2)">${escHtml(t.fecha||'')}</span>
+              ${t.tecnico?`<span style="font-size:.7rem;color:var(--text2)">👷 ${escHtml(t.tecnico)}</span>`:''}
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              <button class="btn btn-sm btn-outline" style="padding:4px 9px;font-size:.72rem" onclick="window._eeOpenForm(${t.id})">✏️</button>
+              <button style="padding:4px 9px;font-size:.72rem;background:rgba(239,68,68,.1);color:#ef4444;border:1px solid rgba(239,68,68,.2);border-radius:6px;cursor:pointer" onclick="window._eeDelete(${t.id})">🗑</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+  `}
+</div>`;
+
+    window._eeExportCSV = function(){
+      const cols=['id','fecha','lote','zona','campamento','supervisor','tipo_trabajo','descripcion','numero_orden','tecnico','estado','observaciones'];
+      const csv=[cols.join(','),...trabajos.map(t=>cols.map(c=>`"${(t[c]||'').toString().replace(/"/g,'""')}"`).join(','))].join('\n');
+      const a=document.createElement('a'); a.href='data:text/csv;charset=utf-8,'+encodeURIComponent('﻿'+csv);
+      a.download=`trabajos_ee_${new Date().toISOString().slice(0,10)}.csv`; a.click();
+    };
+
+    window._eeDelete = async function(id){
+      if(!confirm('¿Eliminar este trabajo?')) return;
+      const {error}=await sb.from('trabajos_ee').delete().eq('id',id);
+      if(error){toast(error.message,'error');return;}
+      toast('Trabajo eliminado','success'); moduleLoaders['ee-trabajos']();
+    };
+
+    window._eeOpenForm = function(id){
+      const t = id ? trabajos.find(x=>x.id===id) : null;
+      const loteOpts=lotes.map(l=>`<option value="${escHtml(l)}"${t?.lote===l?' selected':''}>${escHtml(l)}</option>`).join('');
+      const zonaOpts=[...new Set(catalogo.filter(c=>!t?.lote||c.lote===t?.lote).map(c=>c.zona))].map(z=>`<option${t?.zona===z?' selected':''}>${escHtml(z)}</option>`).join('');
+      const supOpts=[...new Set(catalogo.filter(c=>(!t?.lote||c.lote===t?.lote)&&(!t?.zona||c.zona===t?.zona)).map(c=>c.supervisor).filter(Boolean))].map(s=>`<option${t?.supervisor===s?' selected':''}>${escHtml(s)}</option>`).join('');
+      openModal('modal-ee-trabajos', t?'Editar Trabajo':'Nuevo Trabajo — Edeeste', `
+<div style="display:flex;flex-direction:column;gap:14px">
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Fecha *</label>
+      <input id="ee-fecha" type="date" class="filter-select" value="${t?.fecha||new Date().toISOString().slice(0,10)}" style="width:100%"></div>
+    <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">N° Orden</label>
+      <input id="ee-orden" type="text" class="filter-select" placeholder="OT-0001" value="${escHtml(t?.numero_orden||'')}" style="width:100%"></div>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Lote *</label>
+      <select id="ee-lote" class="filter-select" style="width:100%" onchange="window._eeFormCascade()"><option value="">Seleccionar…</option>${loteOpts}</select></div>
+    <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Zona *</label>
+      <select id="ee-zona" class="filter-select" style="width:100%" onchange="window._eeFormCascade()"><option value="">Seleccionar…</option>${zonaOpts}</select></div>
+  </div>
+  <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Supervisor</label>
+    <select id="ee-supervisor" class="filter-select" style="width:100%"><option value="">Seleccionar…</option>${supOpts}</select></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Tipo de Trabajo</label>
+      <select id="ee-tipo" class="filter-select" style="width:100%">
+        ${['Avería','Instalación','Mantenimiento','Reparación','Inspección','Revisión','Otro'].map(o=>`<option${t?.tipo_trabajo===o?' selected':''}>${o}</option>`).join('')}
+      </select></div>
+    <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Estado</label>
+      <select id="ee-estado" class="filter-select" style="width:100%">
+        ${['Pendiente','En Proceso','Completado','Cancelado'].map(o=>`<option${(t?.estado||'Pendiente')===o?' selected':''}>${o}</option>`).join('')}
+      </select></div>
+  </div>
+  <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Técnico Asignado</label>
+    <input id="ee-tecnico" type="text" class="filter-select" placeholder="Nombre del técnico" value="${escHtml(t?.tecnico||'')}" style="width:100%"></div>
+  <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Descripción</label>
+    <textarea id="ee-descripcion" class="filter-select" rows="3" style="width:100%;resize:vertical">${escHtml(t?.descripcion||'')}</textarea></div>
+  <div><label style="font-size:.72rem;color:var(--text2);display:block;margin-bottom:5px">Observaciones</label>
+    <textarea id="ee-observaciones" class="filter-select" rows="2" style="width:100%;resize:vertical">${escHtml(t?.observaciones||'')}</textarea></div>
+</div>`,
+      [{label:'Cancelar',cls:'btn-outline',action:()=>closeModal('modal-ee-trabajos')},
+       {label:t?'Guardar Cambios':'Registrar Trabajo',cls:'btn-gold',action:()=>window._eeSave(id)}]);
+
+      window._eeFormCascade = function(){
+        const lv=document.getElementById('ee-lote')?.value||'';
+        const zv=document.getElementById('ee-zona')?.value||'';
+        const zSel=document.getElementById('ee-zona');
+        if(zSel){const zz=[...new Set(catalogo.filter(c=>!lv||c.lote===lv).map(c=>c.zona))];zSel.innerHTML='<option value="">Seleccionar…</option>'+zz.map(z=>`<option${zv===z?' selected':''}>${escHtml(z)}</option>`).join('');}
+        const sSel=document.getElementById('ee-supervisor');
+        if(sSel){const ss=[...new Set(catalogo.filter(c=>(!lv||c.lote===lv)&&(!zv||c.zona===zv)).map(c=>c.supervisor).filter(Boolean))];sSel.innerHTML='<option value="">Seleccionar…</option>'+ss.map(s=>`<option>${escHtml(s)}</option>`).join('');}
+      };
+    };
+
+    window._eeSave = async function(id){
+      const getV=i=>document.getElementById(i)?.value?.trim()||'';
+      const payload={
+        fecha:        getV('ee-fecha')||new Date().toISOString().slice(0,10),
+        lote:         getV('ee-lote'),
+        zona:         getV('ee-zona'),
+        campamento:   'Sabana Perdida',
+        supervisor:   getV('ee-supervisor')||null,
+        tipo_trabajo: getV('ee-tipo')||null,
+        descripcion:  getV('ee-descripcion')||null,
+        numero_orden: getV('ee-orden')||null,
+        tecnico:      getV('ee-tecnico')||null,
+        estado:       getV('ee-estado')||'Pendiente',
+        observaciones:getV('ee-observaciones')||null,
+      };
+      if(!payload.lote||!payload.zona){toast('Lote y Zona son obligatorios','error');return;}
+      const {error}=id?await sb.from('trabajos_ee').update(payload).eq('id',id):await sb.from('trabajos_ee').insert(payload);
+      if(error){toast(error.message,'error');return;}
+      toast(id?'Trabajo actualizado':'Trabajo registrado','success');
+      closeModal('modal-ee-trabajos'); moduleLoaders['ee-trabajos']();
+    };
+
+  } catch(e) {
+    el.innerHTML=`<div class="empty-state" style="padding:48px 0;color:var(--danger)">Error: ${escHtml(e.message)}</div>`;
+  }
+};
+
+// ─── EDEESTE: INFORME CONTABLE ─────────────────────────────
+moduleLoaders['ee-gastos'] = async function() {
+  const el = document.getElementById('mod-ee-gastos');
+  if (!el) return;
+
+  const vista = window._eeCtVista || 'tipo';
+  const fAnio = window._eeCtAnio  || '';
+  const fMes  = window._eeCtMes   || '';
+
+  el.innerHTML = `<div class="empty-state" style="padding:48px 0"><div class="spinner"></div></div>`;
+
+  try {
+    if (!cache.contabilidad_ee) {
+      const { data, error } = await sb.from('v_contabilidad_ee').select('*');
+      if (error) throw error;
+      cache.contabilidad_ee = data || [];
+    }
+    const allRows = cache.contabilidad_ee;
+
+    const fmt  = v => 'RD$ '+(Number(v)||0).toLocaleString('es-DO',{minimumFractionDigits:0,maximumFractionDigits:0});
+    const pct  = (p,t) => t>0 ? Math.round(p/t*100)+'%' : '0%';
+    const MESES = ['','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+
+    const anios = [...new Set(allRows.map(r=>r.año).filter(Boolean))].sort((a,b)=>b-a);
+    let rows = allRows;
+    if (fAnio) rows = rows.filter(r=>String(r.año)===String(fAnio));
+    if (fMes)  rows = rows.filter(r=>String(r.mes)===String(fMes));
+
+    const mesesDisp = fAnio ? [...new Set(allRows.filter(r=>String(r.año)===String(fAnio)).map(r=>r.mes))].sort((a,b)=>a-b) : [];
+
+    const gtTotal = rows.reduce((s,r)=>s+Number(r.monto||0),0);
+    const gtMano  = rows.reduce((s,r)=>s+Number(r.mano_obra||0),0);
+    const gtPzas  = rows.reduce((s,r)=>s+Number(r.piezas||0),0);
+    const gtN     = rows.length;
+
+    const agrupar = key => {
+      const map={};
+      rows.forEach(r=>{
+        const k=r[key]||'Sin datos';
+        if(!map[k]) map[k]={key:k,total:0,mano:0,pzas:0,n:0};
+        map[k].total+=Number(r.monto||0); map[k].mano+=Number(r.mano_obra||0); map[k].pzas+=Number(r.piezas||0); map[k].n++;
+      });
+      return Object.values(map).sort((a,b)=>b.total-a.total);
+    };
+
+    const bar3=(mano,pzas,otros,total)=>{
+      const wm=total>0?Math.max(1,Math.round(mano/total*100)):0;
+      const wp=total>0?Math.max(1,Math.round(pzas/total*100)):0;
+      const wo=total>0?Math.max(1,Math.round(otros/total*100)):0;
+      return `<div style="height:5px;background:var(--bg3);border-radius:3px;overflow:hidden;display:flex;margin-top:4px"><div style="width:${wm}%;background:#f59e0b"></div><div style="width:${wp}%;background:#3b82f6"></div><div style="width:${wo}%;background:#10b981"></div></div>`;
+    };
+
+    const renderList = items => items.length===0
+      ? `<div class="empty-state" style="padding:32px 0">Sin registros para el período</div>`
+      : `<div style="display:flex;flex-direction:column;gap:6px">${items.map((it,i)=>{
+          const palette=['#f59e0b','#3b82f6','#a855f7','#10b981','#ef4444','#f97316','#06b6d4','#8b5cf6'];
+          const c=palette[i%palette.length];
+          return `<div style="display:flex;align-items:stretch;background:var(--bg2);border:1px solid var(--border);border-radius:8px;overflow:hidden">
+            <div style="width:4px;background:${c};flex-shrink:0"></div>
+            <div style="flex:1;padding:11px 16px;min-width:0">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
+                <div style="font-size:.85rem;font-weight:600">${escHtml(it.key)}</div>
+                <div style="text-align:right;flex-shrink:0">
+                  <div style="font-size:1rem;font-weight:700;color:var(--gold)">${fmt(it.total)}</div>
+                  <div style="font-size:.68rem;color:var(--text2)">${pct(it.total,gtTotal)} · ${it.n} reg.</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:16px;margin-top:8px;flex-wrap:wrap">
+                ${[['Mano de Obra',it.mano,'#f59e0b'],['Piezas',it.pzas,'#3b82f6']].map(([lbl,v,col])=>`
+                <div><div style="font-size:.65rem;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">${lbl}</div>
+                <div style="font-size:.8rem;font-weight:600;color:${col}">${v>0?fmt(v):'—'}</div></div>`).join('')}
+              </div>
+              ${bar3(it.mano,it.pzas,0,it.total)}
+            </div>
+          </div>`;
+        }).join('')}</div>`;
+
+    const periodoLabel = fAnio ? (fMes ? `${MESES[Number(fMes)]} ${fAnio}` : `Año ${fAnio}`) : 'Todo el tiempo';
+
+    el.innerHTML = `
+<div style="padding:24px;max-width:1400px;margin:0 auto">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px">
+    <div>
+      <h2 style="font-family:'Syne',sans-serif;font-size:1.4rem;color:var(--text);margin-bottom:2px">📊 Informe Contable — Edeeste</h2>
+      <div style="font-size:.8rem;color:var(--text2)">${periodoLabel} · ${gtN} registros · Vehículos AC-EU-*</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${['tipo','ficha'].map(v=>`<button class="btn btn-sm ${vista===v?'btn-gold':'btn-outline'}" onclick="window._eeCtVista='${v}';moduleLoaders['ee-gastos']()">${{tipo:'🔧 Por Tipo',ficha:'🚛 Por Unidad'}[v]}</button>`).join('')}
+      <button class="btn btn-sm btn-outline" onclick="window._eeCtExportCSV()" title="Exportar CSV">⬇ CSV</button>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;align-items:center">
+    <select class="filter-select" onchange="window._eeCtAnio=this.value;window._eeCtMes='';delete cache.contabilidad_ee;moduleLoaders['ee-gastos']()">
+      <option value="">Todos los años</option>
+      ${anios.map(a=>`<option value="${a}"${fAnio==a?' selected':''}>${a}</option>`).join('')}
+    </select>
+    ${fAnio?`<select class="filter-select" onchange="window._eeCtMes=this.value;moduleLoaders['ee-gastos']()">
+      <option value="">Todo el año</option>
+      ${mesesDisp.map(m=>`<option value="${m}"${fMes==m?' selected':''}>${MESES[m]}</option>`).join('')}
+    </select>`:''}
+    ${fAnio||fMes?`<button class="btn btn-sm btn-outline" onclick="window._eeCtAnio='';window._eeCtMes='';moduleLoaders['ee-gastos']()">✕ Limpiar</button>`:''}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px">
+    ${[['Total Período',gtTotal,'var(--gold)'],['Mano de Obra',gtMano,'#f59e0b'],['Piezas',gtPzas,'#3b82f6']].map(([lbl,v,c])=>`
+    <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid ${c};border-radius:12px;padding:14px 16px">
+      <div style="font-size:1.2rem;font-weight:700;color:${c}">${fmt(v)}</div>
+      <div style="font-size:.73rem;color:var(--text2);margin-top:3px">${lbl}</div>
+      ${gtTotal>0&&lbl!=='Total Período'?`<div style="font-size:.65rem;color:var(--text2);margin-top:2px">${pct(v,gtTotal)} del total</div>`:''}
+    </div>`).join('')}
+    <div style="background:var(--bg2);border:1px solid var(--border);border-top:3px solid #ef4444;border-radius:12px;padding:14px 16px">
+      <div style="font-size:1.2rem;font-weight:700;color:#ef4444">${gtN}</div>
+      <div style="font-size:.73rem;color:var(--text2);margin-top:3px">Registros</div>
+    </div>
+  </div>
+
+  ${gtN===0
+    ? `<div class="empty-state" style="padding:60px 0">Sin gastos registrados para vehículos Edeeste en el período seleccionado.</div>`
+    : renderList(vista==='ficha' ? agrupar('ficha') : agrupar('tipo_trabajo'))}
+</div>`;
+
+    window._eeCtExportCSV = ()=>{
+      const cols=['fecha','periodo','año','mes','ficha','placa','tipo_trabajo','taller','tecnico','estado','mano_obra','piezas','monto','fuente'];
+      const csv=[cols.join(','),...rows.map(r=>cols.map(c=>{const v=r[c]??'';return typeof v==='string'&&(v.includes(','))||v.toString().includes('"')?`"${v.toString().replace(/"/g,'""')}"`:''+v;}).join(','))].join('\n');
+      const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8'}));
+      a.download=`informe_ee_${periodoLabel.replace(/\s+/g,'_')}.csv`; a.click(); URL.revokeObjectURL(a.href);
+      toast('CSV descargado','success');
+    };
+
+  } catch(e) {
+    el.innerHTML=`<div class="empty-state" style="padding:48px 0;color:var(--danger)">Error: ${escHtml(e.message)}</div>`;
   }
 };
 
